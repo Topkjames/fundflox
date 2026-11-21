@@ -1,6 +1,10 @@
 
 import { describe, expect, it } from "vitest";
-import { parseQuantity, QUANTITY_SCALE } from "../../lib/finance/sales";
+import {
+  calculateSubtotal,
+  parseQuantity,
+  QUANTITY_SCALE,
+} from "../../lib/finance/sales";
 
 describe("Sales calculation engine", () => {
   describe("parseQuantity", () => {
@@ -54,4 +58,70 @@ describe("Sales calculation engine", () => {
       expect(() => parseQuantity("", true)).toThrow();
     });
   });
+
+
+  describe("calculateSubtotal", () => {
+    it("calculates whole-number sales correctly", () => {
+      const quantity = parseQuantity("10", false);
+
+      expect(calculateSubtotal(30_000, quantity)).toBe(300_000);
+    });
+
+    it("calculates fractional quantities correctly", () => {
+      const quantity = parseQuantity("2.5", true);
+
+      expect(calculateSubtotal(200_000, quantity)).toBe(500_000);
+    });
+
+    it("calculates very small quantities correctly", () => {
+      const quantity = parseQuantity("0.0125", true);
+
+      expect(calculateSubtotal(80_000, quantity)).toBe(1_000);
+    });
+
+    it("rounds half a kobo upward", () => {
+      const quantity = parseQuantity("0.5", true);
+
+      expect(calculateSubtotal(1, quantity)).toBe(1);
+    });
+
+    it("rounds amounts below half a kobo downward", () => {
+      const quantity = parseQuantity("0.4999", true);
+
+      expect(calculateSubtotal(1, quantity)).toBe(0);
+    });
+
+    it("rounds amounts above half a kobo upward", () => {
+      const quantity = parseQuantity("0.5001", true);
+
+      expect(calculateSubtotal(1, quantity)).toBe(1);
+    });
+
+    it("supports zero-priced items", () => {
+      const quantity = parseQuantity("10", false);
+
+      expect(calculateSubtotal(0, quantity)).toBe(0);
+    });
+
+    it("rejects negative unit prices", () => {
+      expect(() => calculateSubtotal(-100, 10_000)).toThrow();
+    });
+
+    it("rejects non-integer unit prices", () => {
+      expect(() => calculateSubtotal(100.5, 10_000)).toThrow();
+    });
+
+    it("rejects invalid quantities", () => {
+      expect(() => calculateSubtotal(10_000, 0)).toThrow();
+      expect(() => calculateSubtotal(10_000, -10_000)).toThrow();
+      expect(() => calculateSubtotal(10_000, 1.5)).toThrow();
+    });
+
+    it("rejects subtotals exceeding the safe monetary limit", () => {
+      expect(() =>
+        calculateSubtotal(Number.MAX_SAFE_INTEGER, 20_000),
+      ).toThrow("safe monetary limit");
+    });
+  });
+
 });

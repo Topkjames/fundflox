@@ -50,3 +50,41 @@ export function parseQuantity(
 
   return Number(quantity);
 }
+
+
+/**
+ * Calculates the subtotal for a sales line.
+ *
+ * Unit price is stored in kobo per whole unit.
+ * Quantity is stored as an integer scaled by 10,000.
+ *
+ * Results are rounded to the nearest kobo,
+ * with half a kobo rounded up.
+ */
+export function calculateSubtotal(
+  unitPriceKobo: number,
+  quantityUnits: QuantityUnits,
+): number {
+  if (!Number.isSafeInteger(unitPriceKobo) || unitPriceKobo < 0) {
+    throw new Error("Unit price must be a non-negative safe integer in kobo.");
+  }
+
+  if (!Number.isSafeInteger(quantityUnits) || quantityUnits <= 0) {
+    throw new Error("Quantity must be a positive safe integer.");
+  }
+
+  const product = BigInt(unitPriceKobo) * BigInt(quantityUnits);
+  const scale = BigInt(QUANTITY_SCALE);
+
+  const quotient = product / scale;
+  const remainder = product % scale;
+
+  // Round to the nearest kobo, with half rounded up.
+  const rounded = quotient + (remainder * 2n >= scale ? 1n : 0n);
+
+  if (rounded > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new Error("Subtotal exceeds the safe monetary limit.");
+  }
+
+  return Number(rounded);
+}
