@@ -12,6 +12,31 @@ export type QuantityUnits = number;
 
 export const QUANTITY_SCALE = 10_000;
 
+
+/**
+ * Discount calculation types.
+ *
+ * Percentage discounts use basis points:
+ * 100 basis points = 1%
+ * 500 basis points = 5%
+ *
+ * Fixed discounts are stored in integer kobo.
+ */
+export type DiscountInput =
+  | {
+      type: "percentage";
+      basisPoints: number;
+    }
+  | {
+      type: "fixed";
+      amountKobo: number;
+    };
+
+export type DiscountType = DiscountInput["type"];
+
+export const BASIS_POINTS_SCALE = 10_000;
+
+
 /**
  * Converts a quantity string into scaled integer units.
  *
@@ -87,4 +112,87 @@ export function calculateSubtotal(
   }
 
   return Number(rounded);
+}
+
+/**
+ * Calculates a percentage discount in kobo.
+ *
+ * Uses basis points to avoid floating-point errors.
+ * Rounds to the nearest kobo, with half rounded up.
+ */
+export function calculatePercentageDiscount(
+  subtotalKobo: number,
+  discountBasisPoints: number,
+): number {
+  if (!Number.isSafeInteger(subtotalKobo) || subtotalKobo < 0) {
+    throw new Error("Subtotal must be a non-negative safe integer in kobo.");
+  }
+
+  if (
+    !Number.isSafeInteger(discountBasisPoints) ||
+    discountBasisPoints < 0 ||
+    discountBasisPoints > BASIS_POINTS_SCALE
+  ) {
+    throw new Error("Discount must be between 0% and 100%.");
+  }
+
+  const product = BigInt(subtotalKobo) * BigInt(discountBasisPoints);
+  const scale = BigInt(BASIS_POINTS_SCALE);
+
+  const quotient = product / scale;
+  const remainder = product % scale;
+
+  const rounded = quotient + (remainder * 2n >= scale ? 1n : 0n);
+
+  return Number(rounded);
+}
+
+
+/**
+ * Calculates a fixed-amount discount in kobo.
+ *
+ * The discount cannot exceed the original subtotal.
+ */
+export function calculateFixedDiscount(
+  subtotalKobo: number,
+  discountAmountKobo: number,
+): number {
+  if (!Number.isSafeInteger(subtotalKobo) || subtotalKobo < 0) {
+    throw new Error("Subtotal must be a non-negative safe integer in kobo.");
+  }
+
+  if (
+    !Number.isSafeInteger(discountAmountKobo) ||
+    discountAmountKobo < 0
+  ) {
+    throw new Error("Discount must be a non-negative safe integer in kobo.");
+  }
+
+  if (discountAmountKobo > subtotalKobo) {
+    throw new Error("Discount cannot exceed the sales subtotal.");
+  }
+
+  return discountAmountKobo;
+}
+
+/**
+ * Calculates a discount using either percentage or fixed-amount input.
+ */
+export function calculateDiscount(
+  subtotalKobo: number,
+  discount: DiscountInput,
+): number {
+  switch (discount.type) {
+    case "percentage":
+      return calculatePercentageDiscount(
+        subtotalKobo,
+        discount.basisPoints,
+      );
+
+    case "fixed":
+      return calculateFixedDiscount(
+        subtotalKobo,
+        discount.amountKobo,
+      );
+  }
 }

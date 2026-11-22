@@ -1,6 +1,9 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  calculateDiscount,
+  calculateFixedDiscount,
+  calculatePercentageDiscount,
   calculateSubtotal,
   parseQuantity,
   QUANTITY_SCALE,
@@ -123,5 +126,121 @@ describe("Sales calculation engine", () => {
       ).toThrow("safe monetary limit");
     });
   });
+
+  
+  describe("calculatePercentageDiscount", () => {
+    it("calculates a 5% discount correctly", () => {
+      expect(calculatePercentageDiscount(3_000_000, 500)).toBe(150_000);
+    });
+
+    it("calculates a 10% discount correctly", () => {
+      expect(calculatePercentageDiscount(1_000_000, 1_000)).toBe(100_000);
+    });
+
+    it("returns zero for a zero-percent discount", () => {
+      expect(calculatePercentageDiscount(300_000, 0)).toBe(0);
+    });
+
+    it("supports a 100% discount", () => {
+      expect(calculatePercentageDiscount(300_000, 10_000)).toBe(300_000);
+    });
+
+    it("rounds half a kobo upward", () => {
+      expect(calculatePercentageDiscount(1, 5_000)).toBe(1);
+    });
+
+    it("rejects negative subtotals", () => {
+      expect(() => calculatePercentageDiscount(-100, 500)).toThrow();
+    });
+
+    it("rejects invalid discount percentages", () => {
+      expect(() => calculatePercentageDiscount(100_000, -100)).toThrow();
+      expect(() => calculatePercentageDiscount(100_000, 10_001)).toThrow();
+      expect(() => calculatePercentageDiscount(100_000, 5.5)).toThrow();
+    });
+
+    it("rejects unsafe monetary values", () => {
+      expect(() =>
+        calculatePercentageDiscount(Number.MAX_SAFE_INTEGER + 1, 500),
+      ).toThrow();
+    });
+  });
+
+
+  describe("calculateFixedDiscount", () => {
+    it("calculates fixed discounts correctly", () => {
+      expect(calculateFixedDiscount(3_000_000, 200_000)).toBe(200_000);
+    });
+
+    it("allows zero discounts", () => {
+      expect(calculateFixedDiscount(300_000, 0)).toBe(0);
+    });
+
+    it("allows a discount equal to the subtotal", () => {
+      expect(calculateFixedDiscount(300_000, 300_000)).toBe(300_000);
+    });
+
+    it("rejects discounts exceeding the subtotal", () => {
+      expect(() => calculateFixedDiscount(300_000, 400_000)).toThrow(
+        "cannot exceed",
+      );
+    });
+
+    it("rejects negative discounts", () => {
+      expect(() => calculateFixedDiscount(300_000, -100)).toThrow();
+    });
+
+    it("rejects negative subtotals", () => {
+      expect(() => calculateFixedDiscount(-300_000, 100)).toThrow();
+    });
+
+    it("rejects non-integer discount amounts", () => {
+      expect(() => calculateFixedDiscount(300_000, 100.5)).toThrow();
+    });
+
+    it("rejects unsafe monetary values", () => {
+      expect(() =>
+        calculateFixedDiscount(Number.MAX_SAFE_INTEGER + 1, 100),
+      ).toThrow();
+    });
+  });
+
+  describe("calculateDiscount", () => {
+  it("calculates percentage discounts correctly", () => {
+    expect(
+      calculateDiscount(3_000_000, {
+        type: "percentage",
+        basisPoints: 500,
+      }),
+    ).toBe(150_000);
+  });
+
+  it("calculates fixed discounts correctly", () => {
+    expect(
+      calculateDiscount(3_000_000, {
+        type: "fixed",
+        amountKobo: 200_000,
+      }),
+    ).toBe(200_000);
+  });
+
+  it("rejects percentage discounts above 100%", () => {
+    expect(() =>
+      calculateDiscount(300_000, {
+        type: "percentage",
+        basisPoints: 10_001,
+      }),
+    ).toThrow();
+  });
+
+  it("rejects fixed discounts exceeding the subtotal", () => {
+    expect(() =>
+      calculateDiscount(300_000, {
+        type: "fixed",
+        amountKobo: 400_000,
+      }),
+    ).toThrow("cannot exceed");
+  });
+});
 
 });
