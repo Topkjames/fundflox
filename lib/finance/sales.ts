@@ -196,3 +196,36 @@ export function calculateDiscount(
       );
   }
 }
+
+/**
+ * Calculates the final sale total after applying a discount.
+ *
+ * Final Sale Total = Subtotal - Discount
+ *
+ * All amounts are in integer kobo.
+ * The discount cannot exceed the subtotal.
+ */
+export function calculateFinalSaleTotal(
+  subtotalKobo: number,
+  discountKobo: number,
+): number {
+  if (!Number.isSafeInteger(subtotalKobo) || subtotalKobo < 0) {
+    throw new Error("Subtotal must be a non-negative safe integer in kobo.");
+  }
+
+  if (!Number.isSafeInteger(discountKobo) || discountKobo < 0) {
+    throw new Error("Discount amount must be a non-negative safe integer in kobo.");
+  }
+
+  if (discountKobo > subtotalKobo) {
+    throw new Error("Discount cannot exceed the sales subtotal.");
+  }
+
+  const finalTotal = subtotalKobo - discountKobo;
+
+  if (!Number.isSafeInteger(finalTotal)) {
+    throw new Error("Final sale total exceeds the safe integer limit.");
+  }
+
+  return finalTotal;
+}

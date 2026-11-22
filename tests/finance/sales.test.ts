@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import {
   calculateDiscount,
+  calculateFinalSaleTotal,
   calculateFixedDiscount,
   calculatePercentageDiscount,
   calculateSubtotal,
@@ -206,41 +207,113 @@ describe("Sales calculation engine", () => {
   });
 
   describe("calculateDiscount", () => {
-  it("calculates percentage discounts correctly", () => {
-    expect(
-      calculateDiscount(3_000_000, {
+    it("calculates percentage discounts correctly", () => {
+      expect(
+        calculateDiscount(3_000_000, {
+          type: "percentage",
+          basisPoints: 500,
+        }),
+      ).toBe(150_000);
+    });
+
+    it("calculates fixed discounts correctly", () => {
+      expect(
+        calculateDiscount(3_000_000, {
+          type: "fixed",
+          amountKobo: 200_000,
+        }),
+      ).toBe(200_000);
+    });
+
+    it("rejects percentage discounts above 100%", () => {
+      expect(() =>
+        calculateDiscount(300_000, {
+          type: "percentage",
+          basisPoints: 10_001,
+        }),
+      ).toThrow();
+    });
+
+    it("rejects fixed discounts exceeding the subtotal", () => {
+      expect(() =>
+        calculateDiscount(300_000, {
+          type: "fixed",
+          amountKobo: 400_000,
+        }),
+      ).toThrow("cannot exceed");
+    });
+  });
+
+  describe("calculateFinalSaleTotal", () => {
+    it("calculates ordinary sales totals correctly", () => {
+      expect(calculateFinalSaleTotal(3_000_000, 200_000)).toBe(2_800_000);
+    });
+
+    it("supports zero discount", () => {
+      expect(calculateFinalSaleTotal(300_000, 0)).toBe(300_000);
+    });
+
+    it("supports full discount resulting in zero total", () => {
+      expect(calculateFinalSaleTotal(300_000, 300_000)).toBe(0);
+    });
+
+    it("supports zero subtotal with zero discount", () => {
+      expect(calculateFinalSaleTotal(0, 0)).toBe(0);
+    });
+
+    it("integrates with percentage discount calculations", () => {
+      const subtotal = 3_000_000;
+      const discount = calculatePercentageDiscount(subtotal, 500); // 5% = 150_000
+      expect(calculateFinalSaleTotal(subtotal, discount)).toBe(2_850_000);
+    });
+
+    it("integrates with fixed discount calculations", () => {
+      const subtotal = 500_000;
+      const discount = calculateFixedDiscount(subtotal, 50_000);
+      expect(calculateFinalSaleTotal(subtotal, discount)).toBe(450_000);
+    });
+
+    it("integrates with unified calculateDiscount dispatcher", () => {
+      const subtotal = 1_000_000;
+      const discount = calculateDiscount(subtotal, {
         type: "percentage",
-        basisPoints: 500,
-      }),
-    ).toBe(150_000);
-  });
+        basisPoints: 1_000, // 10% = 100_000
+      });
+      expect(calculateFinalSaleTotal(subtotal, discount)).toBe(900_000);
+    });
 
-  it("calculates fixed discounts correctly", () => {
-    expect(
-      calculateDiscount(3_000_000, {
-        type: "fixed",
-        amountKobo: 200_000,
-      }),
-    ).toBe(200_000);
-  });
+    it("rejects discounts exceeding the subtotal", () => {
+      expect(() => calculateFinalSaleTotal(300_000, 400_000)).toThrow(
+        "cannot exceed",
+      );
+    });
 
-  it("rejects percentage discounts above 100%", () => {
-    expect(() =>
-      calculateDiscount(300_000, {
-        type: "percentage",
-        basisPoints: 10_001,
-      }),
-    ).toThrow();
-  });
+    it("rejects negative subtotal", () => {
+      expect(() => calculateFinalSaleTotal(-100, 0)).toThrow();
+    });
 
-  it("rejects fixed discounts exceeding the subtotal", () => {
-    expect(() =>
-      calculateDiscount(300_000, {
-        type: "fixed",
-        amountKobo: 400_000,
-      }),
-    ).toThrow("cannot exceed");
-  });
-});
+    it("rejects negative discount", () => {
+      expect(() => calculateFinalSaleTotal(300_000, -100)).toThrow();
+    });
 
+    it("rejects non-integer decimal subtotal", () => {
+      expect(() => calculateFinalSaleTotal(100.5, 50)).toThrow();
+    });
+
+    it("rejects non-integer decimal discount", () => {
+      expect(() => calculateFinalSaleTotal(100, 50.5)).toThrow();
+    });
+
+    it("rejects unsafe integer subtotal", () => {
+      expect(() =>
+        calculateFinalSaleTotal(Number.MAX_SAFE_INTEGER + 1, 0),
+      ).toThrow();
+    });
+
+    it("rejects unsafe integer discount", () => {
+      expect(() =>
+        calculateFinalSaleTotal(Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER + 1),
+      ).toThrow();
+    });
+  });
 });
