@@ -42,11 +42,41 @@ export interface CreateDraftSaleInput {
 }
 
 /**
+ * Canonical set of sales operations that support idempotency.
+ */
+export const IDEMPOTENCY_OPERATIONS = {
+  CREATE_DRAFT: "createDraft",
+  COMPLETE: "complete",
+  CANCEL: "cancel",
+} as const;
+
+export type IdempotencyOperation =
+  (typeof IDEMPOTENCY_OPERATIONS)[keyof typeof IDEMPOTENCY_OPERATIONS];
+
+/**
+ * Parameters for looking up an existing idempotency record.
+ */
+export interface IdempotencyLookupParams {
+  readonly businessId: string;
+  readonly operation: IdempotencyOperation;
+  readonly key: string;
+}
+
+/**
+ * Persisted idempotency record binding a canonical payload hash to its resulting transaction.
+ */
+export interface PersistedIdempotencyRecord {
+  readonly payloadHash: string;
+  readonly transaction: PersistedSaleTransaction;
+}
+
+/**
  * Repository parameters for creating a draft transaction.
  */
 export interface CreateDraftSaleRepositoryParams {
   readonly draft: CreateDraftSaleInput;
   readonly idempotencyKey?: string;
+  readonly payloadHash?: string;
 }
 
 /**
@@ -64,6 +94,7 @@ export interface CompleteSaleRepositoryParams {
   readonly transaction: SaleTransaction;
   readonly expectedVersion: number;
   readonly idempotencyKey?: string;
+  readonly payloadHash?: string;
 }
 
 /**
@@ -73,6 +104,7 @@ export interface CancelSaleRepositoryParams {
   readonly transaction: SaleTransaction;
   readonly expectedVersion: number;
   readonly idempotencyKey?: string;
+  readonly payloadHash?: string;
 }
 
 /**
@@ -129,4 +161,10 @@ export interface SalesRepository {
    * and prior completion attribution are preserved.
    */
   cancel(params: CancelSaleRepositoryParams): Promise<PersistedSaleTransaction>;
+
+  /**
+   * Retrieves an existing idempotency record by business partition, operation name, and key.
+   * Returns null if no record exists for this key.
+   */
+  getIdempotencyRecord(params: IdempotencyLookupParams): Promise<PersistedIdempotencyRecord | null>;
 }

@@ -134,6 +134,20 @@ export class InvalidTransactionStateError extends SalesError {
 }
 
 /**
+ * Thrown when a completion is attempted on a draft that has no sale lines.
+ * Completion requires at least one line so totals and financial history are non-vacuous.
+ */
+export class EmptyDraftCompletionError extends SalesError {
+  readonly code = "EMPTY_DRAFT_COMPLETION";
+
+  constructor(public readonly transactionId: string) {
+    super(
+      `Transaction '${transactionId}' cannot be completed: completed sale requires at least one sale line.`,
+    );
+  }
+}
+
+/**
  * Thrown when an operation attempts to access or mutate a transaction belonging to another business.
  */
 export class UnauthorizedBusinessError extends SalesError {
@@ -145,6 +159,24 @@ export class UnauthorizedBusinessError extends SalesError {
   ) {
     super(
       `Business partition mismatch: operation target '${expectedBusinessId}' does not match entity business '${actualBusinessId}'.`,
+    );
+  }
+}
+
+/**
+ * Thrown when an authenticated user lacks the required operational permission
+ * to perform a specific sales workflow (e.g. canCreateDraft, canCompleteSale, etc.).
+ */
+export class UnauthorizedActorError extends SalesError {
+  readonly code = "UNAUTHORIZED_ACTOR";
+
+  constructor(
+    public readonly userId: string,
+    public readonly operation: string,
+    public readonly requiredPermission: string,
+  ) {
+    super(
+      `User '${userId}' is not authorized to perform '${operation}': missing '${requiredPermission}' permission.`,
     );
   }
 }

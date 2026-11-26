@@ -25,6 +25,7 @@ import {
   computePayloadHash,
   InMemorySalesRepository,
 } from "../../lib/sales/adapters/inMemorySalesRepository";
+import { IDEMPOTENCY_OPERATIONS } from "../../lib/sales/repository";
 import {
   DuplicateTransactionError,
   FinancialIntegrityViolationError,
@@ -516,6 +517,62 @@ describe("Sales Repository & In-Memory Adapter", () => {
       expect(persisted.lines).toHaveLength(2);
       expect(persisted.subtotalKobo).toBe(1_500_000);
       expect(persisted.totalKobo).toBe(1_500_000);
+    });
+
+    it("rejects tampered totals and inconsistent lines that bypass the service", async () => {
+      const draft = await repository.createDraft({
+        draft: {
+          id: "tx-update-tampered",
+          businessId: businessIdA,
+          createdByUserId: "user-1",
+          createdAt: "2026-11-23T08:00:00Z",
+          initialLines: [sampleLineA],
+        },
+      });
+
+      const tamperedTotal: SaleTransaction = {
+        ...draft,
+        totalKobo: draft.totalKobo - 100_000,
+      };
+      await expect(
+        repository.updateDraft({ transaction: tamperedTotal, expectedVersion: 1 }),
+      ).rejects.toBeInstanceOf(FinancialIntegrityViolationError);
+
+      const inconsistentLine: SaleTransaction = {
+        ...draft,
+        lines: [{ ...draft.lines[0], lineTotalKobo: draft.lines[0].lineTotalKobo - 1_000 }],
+      };
+      await expect(
+        repository.updateDraft({ transaction: inconsistentLine, expectedVersion: 1 }),
+      ).rejects.toBeInstanceOf(FinancialIntegrityViolationError);
+
+      // A fully self-consistent repricing of a carried-over line is still rejected: draft
+      // updates may add or remove lines, but never rewrite existing financial data.
+      const repricedLine: SaleTransaction = {
+        ...draft,
+        lines: [
+          {
+            ...draft.lines[0],
+            itemSnapshot: {
+              ...draft.lines[0].itemSnapshot,
+              unitPriceKobo: 400_000,
+              subtotalKobo: 800_000,
+            },
+            subtotalKobo: 800_000,
+            lineTotalKobo: 800_000,
+          },
+        ],
+        subtotalKobo: 800_000,
+        totalKobo: 800_000,
+      };
+      await expect(
+        repository.updateDraft({ transaction: repricedLine, expectedVersion: 1 }),
+      ).rejects.toBeInstanceOf(FinancialIntegrityViolationError);
+
+      // Stored draft is unchanged after both rejected attempts.
+      const stored = await repository.getById(businessIdA, draft.id);
+      expect(stored?.version).toBe(1);
+      expect(stored?.totalKobo).toBe(draft.totalKobo);
     });
 
     it("rejects update on non-draft stored transaction", async () => {
@@ -1530,6 +1587,222 @@ describe("Sales Repository & In-Memory Adapter", () => {
         idempotencyKey: "branch:key:1",
       });
       expect(replayB.id).toBe("tx-colon-b");
+    });
+  });
+
+  // --------------------------------------------------------------------------
+  // 18. Idempotency Lookup Contract
+  // --------------------------------------------------------------------------
+  describe("18. Idempotency Lookup Contract", () => {
+    it("returns null when no record exists for the key", async () => {
+      const record = await repository.getIdempotencyRecord({
+        businessId: businessIdA,
+        operation: IDEMPOTENCY_OPERATIONS.CREATE_DRAFT,
+        key: "never-used",
+      });
+      expect(record).toBeNull();
+    });
+
+    it("returns the payload hash and resulting transaction for an existing createDraft key", async () => {
+      const draft = await repository.createDraft({
+        draft: {
+          id: "tx-lookup-draft",
+          businessId: businessIdA,
+          createdByUserId: "user-1",
+          createdAt: "2026-11-23T10:00:00Z",
+          initialLines: [sampleLineA],
+        },
+        idempotencyKey: "lookup-key",
+        payloadHash: "explicit-hash-draft",
+      });
+
+      const record = await repository.getIdempotencyRecord({
+        businessId: businessIdA,
+        operation: IDEMPOTENCY_OPERATIONS.CREATE_DRAFT,
+        key: "lookup-key",
+      });
+
+      expect(record).not.toBeNull();
+      expect(record!.payloadHash).toBe("explicit-hash-draft");
+      expect(record!.transaction.id).toBe(draft.id);
+      expect(record!.transaction.version).toBe(1);
+      expect(record!.transaction.lines).toHaveLength(1);
+    });
+
+    it("scopes records by operation, so a createDraft key is invisible to complete lookups", async () => {
+      await repository.createDraft({
+        draft: {
+          id: "tx-lookup-scope-op",
+          businessId: businessIdA,
+          createdByUserId: "user-1",
+          createdAt: "2026-11-23T10:00:00Z",
+        },
+        idempotencyKey: "shared-op-key",
+        payloadHash: "hash-op",
+      });
+
+      expect(
+        await repository.getIdempotencyRecord({
+          businessId: businessIdA,
+          operation: IDEMPOTENCY_OPERATIONS.COMPLETE,
+          key: "shared-op-key",
+        }),
+      ).toBeNull();
+    });
+
+    it("scopes records by business partition", async () => {
+      await repository.createDraft({
+        draft: {
+          id: "tx-lookup-scope-biz",
+          businessId: businessIdA,
+          createdByUserId: "user-1",
+          createdAt: "2026-11-23T10:00:00Z",
+        },
+        idempotencyKey: "shared-biz-key",
+        payloadHash: "hash-biz",
+      });
+
+      expect(
+        await repository.getIdempotencyRecord({
+          businessId: businessIdB,
+          operation: IDEMPOTENCY_OPERATIONS.CREATE_DRAFT,
+          key: "shared-biz-key",
+        }),
+      ).toBeNull();
+    });
+
+    it("scopes records by the exact key", async () => {
+      await repository.createDraft({
+        draft: {
+          id: "tx-lookup-exact",
+          businessId: businessIdA,
+          createdByUserId: "user-1",
+          createdAt: "2026-11-23T10:00:00Z",
+        },
+        idempotencyKey: "exact-key-1",
+        payloadHash: "hash-exact-1",
+      });
+
+      expect(
+        await repository.getIdempotencyRecord({
+          businessId: businessIdA,
+          operation: IDEMPOTENCY_OPERATIONS.CREATE_DRAFT,
+          key: "exact-key-2",
+        }),
+      ).toBeNull();
+    });
+
+    it("returns a deep-cloned, immutable transaction that callers cannot mutate in place", async () => {
+      await repository.createDraft({
+        draft: {
+          id: "tx-lookup-clone",
+          businessId: businessIdA,
+          createdByUserId: "user-1",
+          createdAt: "2026-11-23T10:00:00Z",
+          initialLines: [sampleLineA],
+        },
+        idempotencyKey: "clone-key",
+        payloadHash: "hash-clone",
+      });
+
+      const record = await repository.getIdempotencyRecord({
+        businessId: businessIdA,
+        operation: IDEMPOTENCY_OPERATIONS.CREATE_DRAFT,
+        key: "clone-key",
+      });
+
+      expect(Object.isFrozen(record!.transaction)).toBe(true);
+      expect(Object.isFrozen(record!.transaction.lines[0])).toBe(true);
+      expect(() => {
+        (record!.transaction as { version: number }).version = 99;
+      }).toThrow(TypeError);
+
+      const stored = await repository.getById(businessIdA, "tx-lookup-clone");
+      expect(stored!.version).toBe(1);
+    });
+
+    it("exposes completed and cancelled records created through their own operations", async () => {
+      const draft = await repository.createDraft({
+        draft: {
+          id: "tx-lookup-lifecycle",
+          businessId: businessIdA,
+          createdByUserId: "user-1",
+          createdAt: "2026-11-23T10:00:00Z",
+          initialLines: [sampleLineA],
+        },
+      });
+
+      const completedDomain = completeSale(draft, {
+        completedByUserId: "user-1",
+        completedAt: "2026-11-23T10:10:00Z",
+      });
+      const completed = await repository.complete({
+        transaction: completedDomain,
+        expectedVersion: 1,
+        idempotencyKey: "lookup-complete",
+        payloadHash: "hash-complete",
+      });
+
+      const completedRecord = await repository.getIdempotencyRecord({
+        businessId: businessIdA,
+        operation: IDEMPOTENCY_OPERATIONS.COMPLETE,
+        key: "lookup-complete",
+      });
+      expect(completedRecord!.payloadHash).toBe("hash-complete");
+      expect(completedRecord!.transaction.status).toBe("completed");
+      expect(completedRecord!.transaction.version).toBe(completed.version);
+
+      const cancelledDomain = cancelSale(completed, {
+        cancelledByUserId: "mgr-1",
+        cancelledAt: "2026-11-23T10:20:00Z",
+        cancellationReason: "Returned",
+      });
+      const cancelled = await repository.cancel({
+        transaction: cancelledDomain,
+        expectedVersion: completed.version,
+        idempotencyKey: "lookup-cancel",
+        payloadHash: "hash-cancel",
+      });
+
+      const cancelledRecord = await repository.getIdempotencyRecord({
+        businessId: businessIdA,
+        operation: IDEMPOTENCY_OPERATIONS.CANCEL,
+        key: "lookup-cancel",
+      });
+      expect(cancelledRecord!.payloadHash).toBe("hash-cancel");
+      expect(cancelledRecord!.transaction.status).toBe("cancelled");
+      expect(cancelledRecord!.transaction.version).toBe(cancelled.version);
+      expect(cancelledRecord!.transaction.completedByUserId).toBe("user-1");
+    });
+
+    it("validates lookup parameters", async () => {
+      await expect(
+        repository.getIdempotencyRecord(undefined as never),
+      ).rejects.toBeInstanceOf(SalesInputValidationError);
+
+      await expect(
+        repository.getIdempotencyRecord({
+          businessId: "  ",
+          operation: IDEMPOTENCY_OPERATIONS.CREATE_DRAFT,
+          key: "k",
+        }),
+      ).rejects.toBeInstanceOf(SalesInputValidationError);
+
+      await expect(
+        repository.getIdempotencyRecord({
+          businessId: businessIdA,
+          operation: "unknownOperation" as never,
+          key: "k",
+        }),
+      ).rejects.toBeInstanceOf(SalesInputValidationError);
+
+      await expect(
+        repository.getIdempotencyRecord({
+          businessId: businessIdA,
+          operation: IDEMPOTENCY_OPERATIONS.CREATE_DRAFT,
+          key: "   ",
+        }),
+      ).rejects.toBeInstanceOf(SalesInputValidationError);
     });
   });
 });

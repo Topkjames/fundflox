@@ -640,6 +640,30 @@ export function removeLineFromSale(
 }
 
 /**
+ * Replaces the optional notes on an existing draft sale, leaving lines, totals and
+ * immutable attribution untouched.
+ */
+export function updateSaleNotes(
+  sale: SaleTransaction,
+  notes?: string,
+): SaleTransaction {
+  if (sale.status !== "draft") {
+    throw new Error(`Cannot update notes on a sale in '${sale.status}' status.`);
+  }
+
+  if (notes !== undefined && typeof notes !== "string") {
+    throw new Error("Sale notes must be a string when provided.");
+  }
+
+  const updated: SaleTransaction = {
+    ...sale,
+    notes,
+  };
+
+  return deepFreeze(updated);
+}
+
+/**
  * Completes an existing draft sale, transitioning it to immutable 'completed' status.
  */
 export function completeSale(

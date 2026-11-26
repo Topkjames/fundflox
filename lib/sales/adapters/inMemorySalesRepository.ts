@@ -6,7 +6,6 @@
  * strict financial integrity verification, testable clock boundary, and deep immutability.
  */
 
-import { createHash } from "node:crypto";
 import type {
   DiscountRuleScope,
 } from "../../finance/discountRules";
@@ -18,6 +17,7 @@ import type {
 import {
   createDraftSale,
   validateIsoTimestamp,
+  validateSaleTransaction,
 } from "../transactions";
 import type {
   SalesRepository,
@@ -27,7 +27,11 @@ import type {
   CompleteSaleRepositoryParams,
   CancelSaleRepositoryParams,
   ListSalesRepositoryParams,
+  IdempotencyLookupParams,
+  PersistedIdempotencyRecord,
+  IdempotencyOperation,
 } from "../repository";
+import { IDEMPOTENCY_OPERATIONS } from "../repository";
 import {
   SalesInputValidationError,
   FinancialIntegrityViolationError,
@@ -39,122 +43,16 @@ import {
   InvalidTransactionStateError,
   UnauthorizedBusinessError,
 } from "../errors";
+import { canonicalizeJson, computePayloadHash } from "../payloadHash";
 
 /**
  * Clock provider function for repository audit timestamps.
  */
 export type ClockFunction = () => string;
 
-/**
- * Hardened canonical JSON serialization supporting ONLY:
- * - null
- * - boolean
- * - string
- * - finite numbers (with -0 normalized to '0')
- * - plain objects (with lexicographically sorted keys)
- * - arrays (preserving order)
- *
- * Explicitly rejects:
- * - undefined (at root, in arrays, or nested in objects)
- * - NaN, Infinity, -Infinity
- * - BigInt
- * - Date instances
- * - Circular references
- * - Non-plain objects (Map, Set, RegExp, functions, symbols, class instances)
- */
-export function canonicalizeJson(value: unknown, activeAncestors = new Set<object>()): string {
-  if (value === null) {
-    return "null";
-  }
-
-  if (typeof value === "boolean") {
-    return value ? "true" : "false";
-  }
-
-  if (typeof value === "string") {
-    return JSON.stringify(value);
-  }
-
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) {
-      throw new SalesInputValidationError(
-        "payload",
-        `Non-finite number '${value}' is not supported in canonical payload.`,
-      );
-    }
-    return Object.is(value, -0) ? "0" : JSON.stringify(value);
-  }
-
-  if (typeof value === "undefined") {
-    throw new SalesInputValidationError("payload", "undefined is not supported in canonical payload.");
-  }
-
-  if (typeof value === "bigint") {
-    throw new SalesInputValidationError("payload", "BigInt values are not supported in canonical payload.");
-  }
-
-  if (typeof value === "symbol" || typeof value === "function") {
-    throw new SalesInputValidationError(
-      "payload",
-      `${typeof value} is not supported in canonical payload.`,
-    );
-  }
-
-  if (typeof value === "object") {
-    if (activeAncestors.has(value)) {
-      throw new SalesInputValidationError("payload", "Circular reference detected in canonical payload.");
-    }
-    activeAncestors.add(value);
-
-    try {
-      if (value instanceof Date || Object.prototype.toString.call(value) === "[object Date]") {
-        throw new SalesInputValidationError(
-          "payload",
-          "Date instances are not supported; use ISO 8601 strings.",
-        );
-      }
-
-      if (Array.isArray(value)) {
-        for (let i = 0; i < value.length; i++) {
-          if (!Object.prototype.hasOwnProperty.call(value, i)) {
-            throw new SalesInputValidationError(
-              "payload",
-              "Sparse arrays are not supported in canonical payload.",
-            );
-          }
-        }
-        const items = value.map((item) => canonicalizeJson(item, activeAncestors));
-        return `[${items.join(",")}]`;
-      }
-
-      const proto = Object.getPrototypeOf(value);
-      if (proto !== Object.prototype && proto !== null) {
-        throw new SalesInputValidationError(
-          "payload",
-          `Non-plain object '${value.constructor?.name ?? "unknown"}' is not supported in canonical payload.`,
-        );
-      }
-
-      const sortedKeys = Object.keys(value).sort();
-      const entries = sortedKeys.map(
-        (key) => `${JSON.stringify(key)}:${canonicalizeJson((value as Record<string, unknown>)[key], activeAncestors)}`,
-      );
-      return `{${entries.join(",")}}`;
-    } finally {
-      activeAncestors.delete(value);
-    }
-  }
-
-  throw new SalesInputValidationError("payload", `Unsupported value type '${typeof value}'.`);
-}
-
-/**
- * Computes deterministic SHA-256 hash of a canonicalized payload directly without silent value stripping.
- */
-export function computePayloadHash(payload: unknown): string {
-  const canonical = canonicalizeJson(payload);
-  return createHash("sha256").update(canonical).digest("hex");
-}
+// Canonicalisation and hashing live in a storage-neutral module; they are re-exported
+// here so existing adapter consumers keep a stable import path.
+export { canonicalizeJson, computePayloadHash };
 
 /**
  * Validates and normalizes businessId.
@@ -315,6 +213,122 @@ function assertImmutableIdentity(stored: PersistedSaleTransaction, incoming: Sal
 }
 
 /**
+ * Asserts that a single sale line's financial fields are identical to the stored line.
+ */
+function assertLineFinancialsEqual(
+  sLine: SaleLine,
+  iLine: SaleLine,
+  transactionId: string,
+): void {
+  if (iLine.subtotalKobo !== sLine.subtotalKobo) {
+    throw new FinancialIntegrityViolationError(
+      transactionId,
+      `Line '${sLine.id}' subtotal mismatch: expected ${sLine.subtotalKobo}, received ${iLine.subtotalKobo}.`,
+    );
+  }
+  if (iLine.discountKobo !== sLine.discountKobo) {
+    throw new FinancialIntegrityViolationError(
+      transactionId,
+      `Line '${sLine.id}' discount mismatch: expected ${sLine.discountKobo}, received ${iLine.discountKobo}.`,
+    );
+  }
+  if (iLine.lineTotalKobo !== sLine.lineTotalKobo) {
+    throw new FinancialIntegrityViolationError(
+      transactionId,
+      `Line '${sLine.id}' lineTotalKobo mismatch: expected ${sLine.lineTotalKobo}, received ${iLine.lineTotalKobo}.`,
+    );
+  }
+
+  const sSnap = sLine.itemSnapshot;
+  const iSnap = iLine.itemSnapshot;
+  if (
+    iSnap.businessId !== sSnap.businessId ||
+    iSnap.catalogItemId !== sSnap.catalogItemId ||
+    iSnap.variantId !== sSnap.variantId ||
+    iSnap.categoryId !== sSnap.categoryId ||
+    iSnap.unitPriceKobo !== sSnap.unitPriceKobo ||
+    iSnap.quantityUnits !== sSnap.quantityUnits ||
+    iSnap.allowFractionalQuantity !== sSnap.allowFractionalQuantity ||
+    iSnap.subtotalKobo !== sSnap.subtotalKobo
+  ) {
+    throw new FinancialIntegrityViolationError(
+      transactionId,
+      `Line '${sLine.id}' itemSnapshot data mismatch.`,
+    );
+  }
+
+  const sDisc = sLine.discountApplied;
+  const iDisc = iLine.discountApplied;
+  if ((sDisc && !iDisc) || (!sDisc && iDisc)) {
+    throw new FinancialIntegrityViolationError(
+      transactionId,
+      `Line '${sLine.id}' discount presence mismatch.`,
+    );
+  }
+
+  if (sDisc && iDisc) {
+    if (sDisc.source !== iDisc.source) {
+      throw new FinancialIntegrityViolationError(
+        transactionId,
+        `Line '${sLine.id}' discount source mismatch.`,
+      );
+    }
+    if (sDisc.source === "rule" && iDisc.source === "rule") {
+      if (
+        sDisc.ruleId !== iDisc.ruleId ||
+        sDisc.ruleName !== iDisc.ruleName ||
+        !areDiscountScopesEqual(sDisc.scope, iDisc.scope) ||
+        sDisc.discountType !== iDisc.discountType ||
+        sDisc.configuredValue !== iDisc.configuredValue ||
+        sDisc.discountKobo !== iDisc.discountKobo ||
+        sDisc.appliedByUserId !== iDisc.appliedByUserId ||
+        sDisc.appliedAt !== iDisc.appliedAt ||
+        sDisc.isQuantityOverride !== iDisc.isQuantityOverride
+      ) {
+        throw new FinancialIntegrityViolationError(
+          transactionId,
+          `Line '${sLine.id}' rule discount details mismatch.`,
+        );
+      }
+    } else if (sDisc.source === "manual" && iDisc.source === "manual") {
+      if (
+        sDisc.discountType !== iDisc.discountType ||
+        sDisc.enteredValue !== iDisc.enteredValue ||
+        sDisc.discountKobo !== iDisc.discountKobo ||
+        sDisc.reason !== iDisc.reason ||
+        sDisc.appliedByUserId !== iDisc.appliedByUserId ||
+        sDisc.appliedAt !== iDisc.appliedAt
+      ) {
+        throw new FinancialIntegrityViolationError(
+          transactionId,
+          `Line '${sLine.id}' manual discount details mismatch.`,
+        );
+      }
+    }
+  }
+}
+
+/**
+ * Asserts that any line carried over into a draft update is financially identical to the
+ * stored line. Draft updates may add or remove lines, but must never rewrite the financial
+ * snapshot, discount history, or totals of an existing line.
+ */
+function assertPreservedExistingLines(
+  stored: PersistedSaleTransaction,
+  incoming: SaleTransaction,
+): void {
+  const storedById = new Map(stored.lines.map((line) => [line.id, line]));
+
+  for (const line of incoming.lines) {
+    const original = storedById.get(line.id);
+    if (!original) {
+      continue;
+    }
+    assertLineFinancialsEqual(original, line, incoming.id);
+  }
+}
+
+/**
  * Asserts that lines, snapshots, discounts, and totals are preserved identically.
  */
 function assertFinancialIntegrity(stored: PersistedSaleTransaction, incoming: SaleTransaction): void {
@@ -335,92 +349,8 @@ function assertFinancialIntegrity(stored: PersistedSaleTransaction, incoming: Sa
         `Line ID mismatch at index ${i}: expected '${sLine.id}', received '${iLine.id}'.`,
       );
     }
-    if (iLine.subtotalKobo !== sLine.subtotalKobo) {
-      throw new FinancialIntegrityViolationError(
-        incoming.id,
-        `Line '${sLine.id}' subtotal mismatch: expected ${sLine.subtotalKobo}, received ${iLine.subtotalKobo}.`,
-      );
-    }
-    if (iLine.discountKobo !== sLine.discountKobo) {
-      throw new FinancialIntegrityViolationError(
-        incoming.id,
-        `Line '${sLine.id}' discount mismatch: expected ${sLine.discountKobo}, received ${iLine.discountKobo}.`,
-      );
-    }
-    if (iLine.lineTotalKobo !== sLine.lineTotalKobo) {
-      throw new FinancialIntegrityViolationError(
-        incoming.id,
-        `Line '${sLine.id}' lineTotalKobo mismatch: expected ${sLine.lineTotalKobo}, received ${iLine.lineTotalKobo}.`,
-      );
-    }
 
-    const sSnap = sLine.itemSnapshot;
-    const iSnap = iLine.itemSnapshot;
-    if (
-      iSnap.businessId !== sSnap.businessId ||
-      iSnap.catalogItemId !== sSnap.catalogItemId ||
-      iSnap.variantId !== sSnap.variantId ||
-      iSnap.categoryId !== sSnap.categoryId ||
-      iSnap.unitPriceKobo !== sSnap.unitPriceKobo ||
-      iSnap.quantityUnits !== sSnap.quantityUnits ||
-      iSnap.allowFractionalQuantity !== sSnap.allowFractionalQuantity ||
-      iSnap.subtotalKobo !== sSnap.subtotalKobo
-    ) {
-      throw new FinancialIntegrityViolationError(
-        incoming.id,
-        `Line '${sLine.id}' itemSnapshot data mismatch.`,
-      );
-    }
-
-    const sDisc = sLine.discountApplied;
-    const iDisc = iLine.discountApplied;
-    if ((sDisc && !iDisc) || (!sDisc && iDisc)) {
-      throw new FinancialIntegrityViolationError(
-        incoming.id,
-        `Line '${sLine.id}' discount presence mismatch.`,
-      );
-    }
-
-    if (sDisc && iDisc) {
-      if (sDisc.source !== iDisc.source) {
-        throw new FinancialIntegrityViolationError(
-          incoming.id,
-          `Line '${sLine.id}' discount source mismatch.`,
-        );
-      }
-      if (sDisc.source === "rule" && iDisc.source === "rule") {
-        if (
-          sDisc.ruleId !== iDisc.ruleId ||
-          sDisc.ruleName !== iDisc.ruleName ||
-          !areDiscountScopesEqual(sDisc.scope, iDisc.scope) ||
-          sDisc.discountType !== iDisc.discountType ||
-          sDisc.configuredValue !== iDisc.configuredValue ||
-          sDisc.discountKobo !== iDisc.discountKobo ||
-          sDisc.appliedByUserId !== iDisc.appliedByUserId ||
-          sDisc.appliedAt !== iDisc.appliedAt ||
-          sDisc.isQuantityOverride !== iDisc.isQuantityOverride
-        ) {
-          throw new FinancialIntegrityViolationError(
-            incoming.id,
-            `Line '${sLine.id}' rule discount details mismatch.`,
-          );
-        }
-      } else if (sDisc.source === "manual" && iDisc.source === "manual") {
-        if (
-          sDisc.discountType !== iDisc.discountType ||
-          sDisc.enteredValue !== iDisc.enteredValue ||
-          sDisc.discountKobo !== iDisc.discountKobo ||
-          sDisc.reason !== iDisc.reason ||
-          sDisc.appliedByUserId !== iDisc.appliedByUserId ||
-          sDisc.appliedAt !== iDisc.appliedAt
-        ) {
-          throw new FinancialIntegrityViolationError(
-            incoming.id,
-            `Line '${sLine.id}' manual discount details mismatch.`,
-          );
-        }
-      }
-    }
+    assertLineFinancialsEqual(sLine, iLine, incoming.id);
   }
 
   if (incoming.subtotalKobo !== stored.subtotalKobo) {
@@ -469,8 +399,33 @@ export class InMemorySalesRepository implements SalesRepository {
     return JSON.stringify([businessId, transactionId]);
   }
 
-  private idempotencyKey(businessId: string, operation: string, key: string): string {
+  private idempotencyKey(businessId: string, operation: IdempotencyOperation, key: string): string {
     return JSON.stringify([businessId, operation, key]);
+  }
+
+  async getIdempotencyRecord(params: IdempotencyLookupParams): Promise<PersistedIdempotencyRecord | null> {
+    if (!params) {
+      throw new SalesInputValidationError("params", "Idempotency lookup parameters are required.");
+    }
+
+    const businessId = requireValidBusinessId(params.businessId);
+    if (!params.operation || !Object.values(IDEMPOTENCY_OPERATIONS).includes(params.operation)) {
+      throw new SalesInputValidationError("operation", "Invalid or unsupported idempotency operation.");
+    }
+    if (typeof params.key !== "string" || params.key.trim() === "") {
+      throw new SalesInputValidationError("key", "Must be a non-empty string.");
+    }
+
+    const ikey = this.idempotencyKey(businessId, params.operation, params.key.trim());
+    const record = this.idempotencyRecords.get(ikey);
+    if (!record) {
+      return null;
+    }
+
+    return {
+      payloadHash: record.payloadHash,
+      transaction: clonePersistedTransaction(record.transaction),
+    };
   }
 
   async createDraft(params: CreateDraftSaleRepositoryParams): Promise<PersistedSaleTransaction> {
@@ -487,8 +442,8 @@ export class InMemorySalesRepository implements SalesRepository {
         throw new SalesInputValidationError("idempotencyKey", "Must be a non-empty string.");
       }
       const ik = params.idempotencyKey.trim();
-      const payloadHash = computePayloadHash(params.draft);
-      const ikey = this.idempotencyKey(businessId, "createDraft", ik);
+      const payloadHash = params.payloadHash ?? computePayloadHash(params.draft);
+      const ikey = this.idempotencyKey(businessId, IDEMPOTENCY_OPERATIONS.CREATE_DRAFT, ik);
       const existing = this.idempotencyRecords.get(ikey);
 
       if (existing) {
@@ -527,8 +482,8 @@ export class InMemorySalesRepository implements SalesRepository {
 
     if (params.idempotencyKey !== undefined) {
       const ik = params.idempotencyKey.trim();
-      const payloadHash = computePayloadHash(params.draft);
-      const ikey = this.idempotencyKey(businessId, "createDraft", ik);
+      const payloadHash = params.payloadHash ?? computePayloadHash(params.draft);
+      const ikey = this.idempotencyKey(businessId, IDEMPOTENCY_OPERATIONS.CREATE_DRAFT, ik);
       this.idempotencyRecords.set(ikey, { payloadHash, transaction: storedCopy });
     }
 
@@ -663,6 +618,20 @@ export class InMemorySalesRepository implements SalesRepository {
     }
 
     assertImmutableIdentity(stored, params.transaction);
+    assertPreservedExistingLines(stored, params.transaction);
+
+    // Revalidate the complete financial model at the persistence boundary so a caller that
+    // bypasses the service cannot persist altered totals or internally inconsistent lines.
+    try {
+      validateSaleTransaction(params.transaction);
+    } catch (error) {
+      throw new FinancialIntegrityViolationError(
+        transactionId,
+        error instanceof Error
+          ? error.message
+          : "Sale transaction failed financial invariant validation.",
+      );
+    }
 
     const updated: PersistedSaleTransaction = {
       ...params.transaction,
@@ -690,8 +659,8 @@ export class InMemorySalesRepository implements SalesRepository {
         throw new SalesInputValidationError("idempotencyKey", "Must be a non-empty string.");
       }
       const ik = params.idempotencyKey.trim();
-      const payloadHash = computePayloadHash(params.transaction);
-      const ikey = this.idempotencyKey(businessId, "complete", ik);
+      const payloadHash = params.payloadHash ?? computePayloadHash(params.transaction);
+      const ikey = this.idempotencyKey(businessId, IDEMPOTENCY_OPERATIONS.COMPLETE, ik);
       const existing = this.idempotencyRecords.get(ikey);
 
       if (existing) {
@@ -750,8 +719,8 @@ export class InMemorySalesRepository implements SalesRepository {
 
     if (params.idempotencyKey !== undefined) {
       const ik = params.idempotencyKey.trim();
-      const payloadHash = computePayloadHash(params.transaction);
-      const ikey = this.idempotencyKey(businessId, "complete", ik);
+      const payloadHash = params.payloadHash ?? computePayloadHash(params.transaction);
+      const ikey = this.idempotencyKey(businessId, IDEMPOTENCY_OPERATIONS.COMPLETE, ik);
       this.idempotencyRecords.set(ikey, { payloadHash, transaction: storedCopy });
     }
 
@@ -773,8 +742,8 @@ export class InMemorySalesRepository implements SalesRepository {
         throw new SalesInputValidationError("idempotencyKey", "Must be a non-empty string.");
       }
       const ik = params.idempotencyKey.trim();
-      const payloadHash = computePayloadHash(params.transaction);
-      const ikey = this.idempotencyKey(businessId, "cancel", ik);
+      const payloadHash = params.payloadHash ?? computePayloadHash(params.transaction);
+      const ikey = this.idempotencyKey(businessId, IDEMPOTENCY_OPERATIONS.CANCEL, ik);
       const existing = this.idempotencyRecords.get(ikey);
 
       if (existing) {
@@ -858,8 +827,8 @@ export class InMemorySalesRepository implements SalesRepository {
 
     if (params.idempotencyKey !== undefined) {
       const ik = params.idempotencyKey.trim();
-      const payloadHash = computePayloadHash(params.transaction);
-      const ikey = this.idempotencyKey(businessId, "cancel", ik);
+      const payloadHash = params.payloadHash ?? computePayloadHash(params.transaction);
+      const ikey = this.idempotencyKey(businessId, IDEMPOTENCY_OPERATIONS.CANCEL, ik);
       this.idempotencyRecords.set(ikey, { payloadHash, transaction: storedCopy });
     }
 
