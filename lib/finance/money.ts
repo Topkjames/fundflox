@@ -72,12 +72,16 @@ export function subtractKobo(a: Kobo, b: Kobo): Kobo {
 export function formatNaira(amount: Kobo): string {
   assertValidKobo(amount);
 
-  return new Intl.NumberFormat("en-NG", {
+  const wholeNaira = Math.trunc(amount / KOBO_PER_NAIRA);
+  const remainingKobo = amount % KOBO_PER_NAIRA;
+  const formattedWholeNaira = new Intl.NumberFormat("en-NG", {
     style: "currency",
     currency: "NGN",
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(amount / KOBO_PER_NAIRA);
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0,
+  }).format(wholeNaira);
+
+  return `${formattedWholeNaira}.${String(remainingKobo).padStart(2, "0")}`;
 }
 
 /**

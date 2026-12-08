@@ -28,7 +28,7 @@ for growing businesses, starting in Nigeria.
 - TypeScript
 - Tailwind CSS
 - PostgreSQL / Supabase (planned)
-- Vitest (planned)
+- Vitest
 
 ## Development Principles
 
@@ -40,7 +40,24 @@ for growing businesses, starting in Nigeria.
 
 ## Development Status
 
-Internal prototype development.
+Internal shop pilot. The current web app supports:
+
+- Recording sales, partial customer payments, expenses, and expense payments
+- Daily, monthly, and annual summaries, with a configurable sales goal
+- A Monday–Saturday default schedule and one-off open/closed day overrides
+- Planning set-asides, separate from actual expenses and payments
+- A saved light/dark theme preference
+- WorkSphere, an on-device assistant that answers supported questions from the selected period's saved ledger records
+- CSV export and JSON backup/restore
+
+Records are stored in browser storage on the current device. There is no
+sign-in, cloud sync, or automatic backup. Make regular JSON backups and keep
+them somewhere safe. This local pilot is not a production multi-user or
+cloud-backed accounting system.
+
+WorkSphere uses deterministic, local calculations; it is not a connected
+generative AI service. Ledger questions and records are not sent to an external
+AI provider.
 
 ## Running Locally
 
