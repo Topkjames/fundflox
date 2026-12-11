@@ -4,11 +4,11 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: {
-    default: "FundFlox | Shop Money Tracker",
+    default: "FundFlox | Business Money Planner",
     template: "%s | FundFlox",
   },
   description:
-    "A simple shop finance pilot for recording sales, cash received, expenses and daily sales goals.",
+    "A clear daily money plan for tracking business income, bills, and spending.",
   applicationName: "FundFlox",
 };
 

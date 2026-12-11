@@ -1,13 +1,13 @@
 import { formatNaira } from "../finance/money";
 import {
   calculateLedgerSummary,
-  LedgerData,
+  LedgerSummaryInput,
   LedgerPeriod,
 } from "./ledger";
 
 export function answerWorkSphere(
   question: string,
-  ledger: LedgerData,
+  ledger: LedgerSummaryInput,
   period: LedgerPeriod,
   selectedDate: string,
 ): string {

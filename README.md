@@ -27,7 +27,7 @@ for growing businesses, starting in Nigeria.
 - React
 - TypeScript
 - Tailwind CSS
-- PostgreSQL / Supabase (planned)
+- PostgreSQL / Supabase
 - Vitest
 
 ## Development Principles
@@ -50,10 +50,24 @@ Internal shop pilot. The current web app supports:
 - WorkSphere, an on-device assistant that answers supported questions from the selected period's saved ledger records
 - CSV export and JSON backup/restore
 
-Records are stored in browser storage on the current device. There is no
-sign-in, cloud sync, or automatic backup. Make regular JSON backups and keep
-them somewhere safe. This local pilot is not a production multi-user or
-cloud-backed accounting system.
+Records are stored in your signed-in Supabase account and can be accessed
+across devices. Changes are saved on this device first and synchronized when
+online. Keep regular JSON backups somewhere safe; a synced account is not a
+replacement for backups.
+
+Sign-in uses Google through Supabase Auth. Configure Google as an enabled
+provider in Supabase, apply the migration in `supabase/migrations/`, and set
+the OAuth callback URL to `https://<your-domain>/auth/callback`.
+
+For local development, copy `.env.example` to `.env.local` and set
+`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (or
+`NEXT_PUBLIC_SUPABASE_ANON_KEY`), and
+`NEXT_PUBLIC_SITE_URL`. Only the public anon/publishable key belongs in this
+app; never expose a service-role key. Local device records are kept after
+upload and can also be exported as a JSON backup.
+
+When Supabase is not configured, `/app` remains usable in local-device mode.
+Records are saved in browser storage and clearly marked as not cloud-synced.
 
 WorkSphere uses deterministic, local calculations; it is not a connected
 generative AI service. Ledger questions and records are not sent to an external

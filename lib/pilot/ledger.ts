@@ -62,6 +62,11 @@ export interface LedgerSummary {
   readonly expenseShares: readonly { category: string; amountKobo: Kobo; percent: number | null }[];
 }
 
+export type LedgerSummaryInput = Pick<
+  LedgerData,
+  "dailySalesGoalKobo" | "operatingWeekdays" | "operatingDayOverrides" | "sales" | "expenses" | "allocations"
+>;
+
 const SAFE_KOBO_LIMIT = BigInt(Number.MAX_SAFE_INTEGER);
 
 export const DEFAULT_OPERATING_WEEKDAYS = [1, 2, 3, 4, 5, 6] as const;
@@ -110,7 +115,7 @@ export function outstandingSaleKobo(sale: LedgerSale): Kobo {
 }
 
 export function calculateLedgerSummary(
-  ledger: LedgerData,
+  ledger: LedgerSummaryInput,
   period: LedgerPeriod,
   selectedDate: string,
 ): LedgerSummary {
