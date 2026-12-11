@@ -1,11 +1,40 @@
-# FF-M1 — Pilot Storage Integrity Hardening, Revision 3.2
+# FF-M1 — Pilot Storage Integrity and Sales Settlement, Revision 3.3.3
 
 **Status:** Planning specification only; based on read-only repository inspection.
 **Implementation:** Not authorised by this document. Explicit human approval is required before coding.
-**Revision:** 3.2 — adds byte-exact preservation for uploaded backup files.
-**Predecessor:** Revision 3.1.
+**Revision:** 3.3.3 — corrects Web Lock request compatibility and finalizes settlement/backup specifications.
+**Predecessor:** Revision 3.3.2.
 
-Revision 3.2 amends the existing Revision 3.1 specification; it does not create a competing design or authorise implementation. All accepted Revision 3 and 3.1 decisions remain in force except where this correction makes uploaded-file preservation more precise.
+Revision 3.3 amends the existing Revision 3.2 specification; it does not create a competing design or authorise implementation. All accepted storage-integrity, compatibility, and backup-preservation decisions remain in force except where this revision adds the approved sales-settlement requirements below.
+
+### Revision 3.3 change log
+
+- Defined the approved Record Sale settlement choices, amount-paid defaults, partial-payment behavior, and explicit On Credit behavior.
+- Approved Clear owed bill as a confirmed actual-payment entry against the original sale, including partial settlement and cancellation safety.
+- Defined the future dedicated Debt page as out of the first implementation milestone and kept pilot customer identity to an optional trimmed sale snapshot.
+- Classified v1 sales with no payment entries as Unverified historical balances; prohibited inferred paid/credit status and silent loss of unfamiliar properties.
+- Reaffirmed immutable sale totals, append-only payment history, integer-kobo arithmetic, and atomic migration/replacement.
+- Retained the Revision 3.2 byte-exact uploaded-backup preservation correction and all earlier accepted storage-integrity decisions.
+
+### Revision 3.3.1 change log
+
+- Resolved zero-payment behavior: actual channels require Amount paid greater than zero; On Credit is required when no money is received.
+- Added a complete proposed v2 schema and evaluated controlled v1-to-v2 migration, explicit confirmation, atomic persistence, single-writer, backup, and recovery rules.
+- Replaced the single first-milestone implementation proposal with Stage 0 through Stage 4 approval boundaries.
+
+### Revision 3.3.2 change log
+
+- Required a verified downloadable v1 backup before the same-key migration and defined owner-reselection recovery after reload.
+- Defined separate v1, v2, and new-installation lifecycles without automatic conversion.
+- Protected migrated v2 data from older application tabs and defined explicit, validated downgrade behavior.
+- Resolved zero-total sales with a dedicated v2 settlement state and preserved historical v1 zero-total records.
+- Defined `owner-reviewed` as inspection-only status that changes no financial value or payment history.
+
+### Revision 3.3.3 change log
+
+- Removed `signal` from the `navigator.locks.request` options and explicitly retained the holding-promise release model.
+- Completed the v2 settlement union and added negative validation coverage for every variant.
+- Clarified that downloaded v1 backups are external owner-retained artifacts and must be re-selected and verified after browser closure/reload.
 
 ### Revision 3.2 change log
 
@@ -23,6 +52,8 @@ FF-M1 protects the existing FundFlox shop pilot and its browser-stored financial
 The milestone will:
 
 - strengthen validation of the version-1 ledger
+- record new sales as fully paid, partially paid, or intentionally on credit without inventing receipts
+- preserve immutable sale totals and append-only payment history while calculating outstanding balances
 - distinguish saved, unsaved, corrupted, unavailable, and recovering states
 - prevent a storage write failure from being reported as success
 - make JSON restoration atomic
@@ -607,10 +638,12 @@ CSV export must use the same in-memory ledger used by JSON export, including uns
 
 #### Coordination mechanism
 
-- On a secure context with `navigator.locks`, call `navigator.locks.request(lockName, { mode: "exclusive", ifAvailable: true, signal }, callback)` with a stable name derived from the app/origin and ledger key, for example `fundflox:pilot:fundflox.pilot.ledger.v1`.
+- On a secure context with `navigator.locks`, call `navigator.locks.request(lockName, { mode: "exclusive", ifAvailable: true }, callback)` using the exact repository-inspected name `fundflox:pilot:fundflox.pilot.ledger.v1`. Stage 1 must verify that both application versions preserve this name; the specification does not authorize inventing a second name.
+- Do not pass `signal` in the same `navigator.locks.request` options as `ifAvailable: true`. This option combination is incompatible and caused a FundFlox runtime failure.
+- Pending-request cancellation must be implemented without using `signal` on an `ifAvailable: true` request. Controlled teardown may invalidate or stale the pending generation and abandon the request through the existing generation/lease lifecycle instead of attaching an incompatible Web Lock signal.
 - Request the lock before enabling editing and before the writable startup read. The callback receives either a lock or `null`. A `null` lock means another context owns it: enter read-only mode without waiting in an apparently editable state.
 - When a lock is granted, the callback must return a dedicated holding promise that remains pending for the writer tab's editing lifetime. This is what keeps the lock held. Resolve that holding promise during controlled teardown; the callback then completes and the browser releases the lock.
-- `AbortController` is for cancelling a request that is still pending and has not entered the callback (for example during teardown before acquisition). Aborting the request is not the release mechanism for an already granted lock; release an acquired lock by resolving its holding promise.
+- When an acquired lock is granted, do not abort it. Release an acquired lock only by resolving its dedicated holding promise.
 - On browser-context termination, the user agent releases locks associated with that context as its execution environment is discarded. Do not rely on `beforeunload`, `unload`, or another teardown callback running; the explicit holding-promise resolution is for controlled application teardown, not a prerequisite for browser cleanup.
 - If another tab owns the lock, load at most a read-only view and display “Read-only — another tab is editing.” Offer “Retry editing”; on retry, acquire the lock first, then reread and reclassify the current stored value before enabling writes.
 - If the Web Locks API is unavailable (including insecure contexts or unsupported browsers), fail closed to read-only mode. Do not substitute localStorage-based lock keys or claim that storage events provide mutual exclusion.
@@ -619,9 +652,8 @@ CSV export must use the same in-memory ledger used by JSON export, including uns
 #### React lifecycle and Strict Mode
 
 - Construct exactly one coordinator per mounted application runtime, outside effect setup/cleanup repetition (for example, a stable lazy ref or a small runtime owner). Do not construct a second coordinator during a Strict Mode effect replay.
-- Keep lock acquisition in a lease manager that tracks request generation, an optional pending `AbortController`, the acquired holding-promise resolver, and an idempotent release state. A stale/cleaned-up acquisition callback must not publish writer ownership to the coordinator.
-- On controlled teardown, abort only a still-pending acquisition and resolve the holding promise only if a lock has already been granted. Both operations are idempotent.
-- Treat an `AbortError` caused by that controlled pending-request cancellation as expected teardown; surface other acquisition failures explicitly and keep the tab read-only.
+- Keep lock acquisition in a lease manager that tracks request generation, the acquired holding-promise resolver, and an idempotent release state. A stale/cleaned-up acquisition callback must not publish writer ownership to the coordinator.
+- On controlled teardown, invalidate any still-pending generation and resolve the holding promise only if a lock has already been granted. Do not use `AbortController.signal` with `ifAvailable: true`.
 - React Strict Mode may perform development-only setup → cleanup → setup. The runtime/lease manager must make this replay safe: cancel pending teardown when setup immediately resumes, avoid duplicate lock requests or coordinators, and ensure the active setup either retains or reacquires the lock before exposing editing. If release has already begun, remain read-only until a fresh `ifAvailable` request succeeds; never assume ownership.
 - Unsubscribe coordinator listeners during effect cleanup. Effects subscribe/render snapshots only; they do not initialize or write a second ledger.
 
@@ -645,9 +677,9 @@ This design prevents lost updates between participating FundFlox tabs in browser
 
 Do not add a distributed lease service, localStorage lock protocol, heartbeat, automatic merge, or retry queue in FF-M1.
 
-## 5. Financial record deletion
+## 5. Financial record integrity and deletion
 
-### 5.1 Sales and expenses
+### 5.1 Sale and expense deletion
 
 FF-M1 will:
 
@@ -662,7 +694,63 @@ There must be no partial cancellation or void model in this milestone.
 
 There must be no UI action that removes a sale or expense from the ledger state.
 
-### 5.2 Allocation effect
+### 5.2 Record Sale settlement and outstanding balances
+
+The Record Sale settlement choices are exactly:
+
+- Cash
+- Transfer
+- POS
+- Others
+- On Credit
+
+Cash, Transfer, POS, and Others are actual payment channels. On Credit is a settlement choice, not a payment channel, and must not be stored as a payment method.
+
+For a new sale:
+
+- Selecting Cash, Transfer, POS, or Others initially sets Amount paid to the full sale amount.
+- The user may change Amount paid to a positive amount below the sale total to record a partial payment. The unpaid remainder is outstanding.
+- Cash, Transfer, POS, and Others require Amount paid to be greater than zero. Zero is not a valid amount for an actual payment channel.
+- If no money is received, the user must select On Credit; no zero-value payment record may be created.
+- Selecting On Credit sets Amount paid to zero and creates no payment record.
+- A positive amount is invalid while On Credit is selected.
+- Switching between actual payment channels preserves a manually entered Amount paid when appropriate; changing the channel must not silently reset that amount.
+- The system must retain enough explicit settlement intent to distinguish full payment, partial payment, and intentional credit. It must not infer intentional credit merely from a zero payment total.
+
+For new sales, full payment means valid recorded payments equal the original sale total; partial payment means valid recorded payments are greater than zero and below the total; intentional credit means the user explicitly selected On Credit and no payment was recorded. Existing v1 sales with no payment entries are subject to the separate Unverified historical balance rule in §6.2.
+
+Original sale totals are immutable. Each actual receipt is a separate appended payment against its original sale; the existing sale is never rewritten to make its total equal the amount received. Payment amounts must be positive, cannot exceed the remaining balance, and payment dates cannot precede the sale date. All amount and balance arithmetic uses exact integer kobo.
+
+For reporting, outstanding balance is the original sale total minus valid payments dated on or before the selected reporting date. Retain the original sale and every payment after full or partial settlement. No action may delete, hide, or write off debt without recording an actual payment.
+
+### 5.3 Clear owed bill
+
+Retain the **Clear owed bill** action for a sale with an outstanding balance. It records money actually received; it is not an administrative debt dismissal. Before recording, the action must:
+
+1. Ask the user to confirm that the customer has actually paid, with wording that explicitly says this records money received.
+2. Let the user enter the amount received.
+3. Require one actual payment channel: Cash, Transfer, POS, or Others.
+4. Validate that the amount is positive and no greater than the remaining balance, and that the payment date is not before the original sale date.
+5. Append a new payment entry against the original sale and calculate the new outstanding balance automatically.
+
+Support partial settlement. Paying the full remaining balance makes the outstanding balance zero. Preserve the sale total and all prior payments. If the user cancels, make no financial-data or storage change. Never create an artificial cash-received figure or silently delete a debt.
+
+### 5.4 Customer identity and future Debt page
+
+For the pilot, customer identity is limited to an optional customer name, trimmed when entered and stored as a snapshot on the sale. An absent name represents an unidentified customer. Do not add a customer registry, customer accounts, or CRM.
+
+A dedicated Debt page is a planned future feature and is not part of the immediate implementation milestone. When separately approved, it should provide:
+
+- customer outstanding balances, including unidentified-customer balances
+- original sale amounts and remaining balances
+- payment and partial-settlement history
+- sale and payment dates
+- outstanding-debt summaries and useful filters
+- clear visibility into fully settled and partially settled records
+
+The current dashboard may show basic outstanding-balance summaries. Do not build the dedicated Debt page as part of this milestone.
+
+### 5.5 Allocation effect
 
 Set-asides are planning records, not completed sales or expenses.
 
@@ -677,7 +765,7 @@ If direct allocation deletion is retained, it must use a separate explicit actio
 
 The recommended implementation is to remove the delete control for all activity records and reintroduce allocation removal later as a separate planning action. This is safer and keeps FF-M1 focused on traceability.
 
-### 5.3 Existing draft behavior
+### 5.6 Existing draft behavior
 
 The current dashboard has no explicit draft record model.
 
@@ -711,7 +799,7 @@ The FF-M1 implementation must:
 
 Existing data written before FF-M1 must remain readable.
 
-No automatic localStorage schema migration is introduced.
+No automatic localStorage schema migration is introduced. v1 remains the read-compatible source until the owner explicitly confirms a controlled v2 migration approved by Stage 0.
 
 ### 6.1 Verified compatibility fixture requirements
 
@@ -741,18 +829,288 @@ These are not newly invented “valid” fixture shapes; they pin the existing v
 
 The existing validator returns a projection of recognized fields and supplies `{}` for a missing override map. For FF-M1, the compatibility preflight/validation path must also classify explicit `null` as the approved v1 compatibility case and produce `{}`. It must pre-scan and stop on unknown properties before that projection can discard them. Do not introduce any additional compatibility rule, field/value normalization, silent version conversion, or unknown-property loss.
 
+### 6.2 Legacy v1 sale-payment classification and migration safety
+
+Existing v1 sales with no payment entries are **Unverified historical balances** until the business owner reviews them. Show them separately from confirmed outstanding and settled balances; do not count them as confirmed debt or confirmed paid sales. Do not infer historical payment intent from a payment method or any other field that was not actually stored. Do not create retrospective payment entries or cash-received figures to make an old sale appear settled.
+
+Preserve existing sale totals and payment history exactly during compatibility handling or migration. Unknown properties at any recognized object level must continue to trigger compatibility review before validation can project known fields; never silently discard them. Migration/replacement must remain atomic: validate the complete new candidate, persist it successfully, and only then activate it. If validation or persistence fails, retain the original data and recovery/export options and do not activate the candidate.
+
+The existing no-automatic-localStorage-schema-migration and protected-unknown-property requirements remain in force. Customer-name snapshots and the persistent owner-review status are defined only by the proposed v2 architecture in §6.3; neither may be smuggled in as an unrecognized v1 property.
+
+### 6.3 Proposed v2 architecture decision
+
+This section is an architecture decision for Stage 0, not an implementation authorisation. A controlled v1-to-v2 migration is required by the new settlement, customer-name, and historical-review fields rather than silently extending v1.
+
+#### Complete v2 schema
+
+The v2 ledger identifies itself as `version: 2` and preserves every existing v1 root field and record field.
+
+```text
+LedgerDataV2
+  version: 2
+  businessName: string
+  dailySalesGoalKobo: safe non-negative integer
+  operatingWeekdays: unique integers 0..6
+  operatingDayOverrides: { [strict YYYY-MM-DD]: boolean }
+  sales: LedgerSaleV2[]
+  expenses: LedgerExpense[]               // same exact v1 shape
+  allocations: LedgerAllocation[]         // same exact v1 shape
+
+LedgerSaleV2 (all existing LedgerSale fields plus)
+  id: string
+  date: YYYY-MM-DD
+  description: string
+  category: string
+  totalKobo: safe non-negative integer
+  payments: LedgerPayment[]               // append-only actual receipts
+  customerName?: string                   // trimmed snapshot; absent means unidentified
+  settlement: SettlementV2
+  historicalReviewStatus?: "unverified" | "owner-reviewed"
+
+SettlementV2
+  { kind: "full-payment" }
+  | { kind: "partial-payment" }
+  | { kind: "on-credit" }
+  | { kind: "zero-total" }
+  | { kind: "historical-with-payments" }
+  | { kind: "historical-unverified" }
+  | { kind: "historical-zero-total" }
+
+For v2 sales:
+  full-payment:
+    totalKobo > 0;
+    valid positive payments sum exactly to totalKobo;
+    no historical-only metadata is permitted
+  partial-payment:
+    totalKobo > 0;
+    valid positive payments sum to more than zero but less than totalKobo;
+    no historical-only metadata is permitted
+  on-credit:
+    totalKobo > 0;
+    payments is empty;
+    no payment record or positive amount is created
+  zero-total:
+    only newly created v2 sale with totalKobo = 0;
+    payments is empty;
+    no actual payment channel or On Credit classification is used
+  historical-with-payments:
+    migration metadata only;
+    source is a valid v1 sale with existing payment entries;
+    historical records are preserved exactly;
+    this variant does not infer that the sale was paid or remains unpaid
+  historical-unverified:
+    migration metadata only;
+    source is a positive-total valid v1 sale with no payment entries;
+    historicalReviewStatus is exactly "unverified" or "owner-reviewed";
+    this variant remains Unverified when status is "unverified"
+  historical-zero-total:
+    migration metadata only;
+    source is a valid v1 sale with totalKobo = 0;
+    payments is empty and the value remains zero;
+    no payment or owner review is invented
+
+LedgerPayment remains
+  id, date, amountKobo, method
+  method: "cash" | "transfer" | "pos" | "other"
+
+HistoricalReviewV2
+  settlement.kind === "historical-unverified"
+    historicalReviewStatus: "unverified" | "owner-reviewed"  // required
+
+  historicalReviewStatus is forbidden for full-payment, partial-payment,
+  on-credit, zero-total, historical-with-payments, and historical-zero-total.
+  It is required for historical-unverified and has no other valid value.
+
+  historicalReviewStatus is optional in v1-derived data; migration creates
+  "unverified". It is persisted only for historical-unverified sales.
+  "owner-reviewed" means the owner has reviewed the historical balance.
+  It does not create or imply a payment, settlement, amount received,
+  or write-off. It remains outstanding until actual positive payments cover it.
+```
+
+Unknown properties remain forbidden unless a future schema explicitly adds them. `customerName` is absent rather than an empty string when no name was entered; if entered, it is trimmed and preserved as a snapshot. Settlement intent is never represented by a zero payment.
+
+#### Migration and preservation
+
+For a valid, unknown-property-free v1 ledger:
+
+- preserve `businessName`, `dailySalesGoalKobo`, `operatingWeekdays`, `operatingDayOverrides`, expenses, allocations, sale totals, sale fields, payment arrays, payment IDs, dates, values, and methods exactly;
+- copy each v1 expense and allocation unchanged;
+- copy each v1 sale with a new v2-only `settlement` value and optional snapshot field:
+  - `totalKobo === 0`: `historical-zero-total`, preserving the zero and creating no payment;
+  - `totalKobo > 0` and at least one payment: `historical-with-payments`;
+  - `totalKobo > 0` and no payments: `historical-unverified` with `historicalReviewStatus: "unverified"`;
+- if a v1 sale already contains an unknown future property, stop in compatibility review instead of migrating it;
+- do not rename fields, round kobo, infer paid or credit status, create payments, or alter sale totals.
+
+V1 positive-total sales with no payments remain **Unverified historical balances** after migration. The v2 UI shows them separately and does not count them as confirmed paid or confirmed credit. Valid historical v1 zero-total sales remain zero-total records: no payment is invented and no balance is implied.
+
+The owner may persist `owner-reviewed` only for a `historical-unverified` sale. It means the owner inspected that historical record. It does not imply that:
+
+- a payment was received;
+- the customer definitely owes the amount;
+- the sale was paid;
+- the balance was written off.
+
+`owner-reviewed` changes only the persisted review status. It changes no sale total, payment array, settlement classification, or outstanding calculation. Confirming an actual historical debt would require a separate future action and is outside this milestone; it must not be inferred from owner review.
+
+#### Zero-total rule
+
+For a **newly created v2 sale**:
+
+- `totalKobo === 0` is valid;
+- the sale receives settlement `zero-total`;
+- no payment record is created;
+- actual payment channels and positive-payment entry are not offered;
+- On Credit is not used merely to represent a zero-total sale.
+
+For a **v1 sale**:
+
+- a valid historical zero-total sale is migrated unchanged as `historical-zero-total`;
+- no payment is created or status inferred;
+- owner review is not available for `historical-zero-total` unless a future schema explicitly defines it.
+
+Full-payment settlement remains defined only for positive totals: valid positive payments sum exactly to `totalKobo`. Partial settlement remains positive payments below a positive total. The existing non-negative `totalKobo` validation remains valid for both v1 and v2.
+
+#### Storage-key strategy and Web Locks
+
+The evaluated pilot policy is to continue using `fundflox.pilot.ledger.v1` as the single active ledger key across v1 and v2. Its name identifies the legacy pilot origin, not a rule that only v1 JSON may be stored. This avoids creating a second key that the existing Web Lock owner, stale-baseline checks, storage-event listener, and backup restore would have to coordinate; it also preserves a single source of truth and avoids split-brain ledgers.
+
+This policy requires:
+
+- startup classification by JSON `version`, not by key name;
+- v1 remains readable and exportable until the migration is explicitly confirmed;
+- v2 activation replaces the same key only after persistence succeeds;
+- if compatibility or concurrent-write protections make migration unsafe, the key remains v1 and migration remains unapplied;
+- do not introduce a second live ledger key or a parallel v1/v2 write path.
+
+Using a new key was rejected as the default because it would require separate baseline/version coordination and could leave two active ledgers with conflicting user edits.
+
+#### Confirmation and atomic migration
+
+The owner must explicitly confirm the migration. Confirmation copy must state that v1 records, payments, settings, allocations, and expenses will be preserved and that v1 sales without payments will remain Unverified rather than becoming paid or credit.
+
+Before the same-key replacement:
+
+1. prepare a downloadable JSON v1 backup from the exact validated v1 raw localStorage string;
+2. use the approved lossless export encoding for the raw string;
+3. require the download to complete as a user-confirmed browser save action;
+4. require the owner to re-select the downloaded backup for verification;
+5. strictly decode and validate that file, preserve its original bytes, and compare a SHA-256 or equivalent cryptographic digest of the exact exported bytes against the digest of the bytes exported by the app;
+6. compare the decoded v1 JSON text with the exact raw v1 localStorage string under the approved surrogate rules;
+7. continue migration only when file verification succeeds.
+
+Migration must not proceed if verification is unavailable, the file cannot be read, the digest mismatches, or the owner cancels. If verification succeeds, the app may retain the verified download metadata and file separately from React memory. React-memory-only retention is not durable backup.
+
+After successful migration, the downloaded backup is an external recovery artifact retained by the owner. The app must not claim that a browser download remains accessible or stored automatically after browser closure/reload. React memory and browser download storage are not a recovery guarantee.
+
+If recovery or downgrade is needed after browser closure/reload:
+
+1. the owner must re-select the retained external v1 backup file;
+2. the app must preserve the selected file and its bytes independently from decoded text;
+3. the app must strictly decode and validate the re-selected file;
+4. the app must compare it against the approved digest/decoded-text verification rules before offering recovery or downgrade;
+5. if the file is unavailable, unreadable, mismatched, or fails validation, the app must say that the backup is unavailable or unverified and must not proceed with v1 recovery or downgrade.
+
+An IndexedDB copy may be an additional convenience cache only. It is not the owner-verified external backup, is not guaranteed across browser profiles or data clearing, and must not silently replace or validate the external file requirement.
+
+Migration requires the exclusive writer lock and the same baseline/stale rules as ordinary commits:
+
+1. acquire the writer lock and reread the exact stored raw value;
+2. confirm it matches the known v1 baseline;
+3. parse and validate v1 with unknown-property preflight;
+4. build a complete v2 candidate in memory only;
+5. run the complete v2 validator, including settlement/payment invariants and historical-review rules;
+6. persist the candidate through one synchronous `setItem`;
+7. activate v2 and publish Saved only after `setItem` returns successfully.
+
+No partial write or in-memory activation may occur between these steps. A validation, write, stale, or lock failure leaves the original v1 value unchanged and exportable. The failed v2 candidate may remain as a separate retryable candidate only; it is never activated. Retry rechecks storage and the baseline before retrying.
+
+#### Failure recovery and compatibility
+
+- If write fails, v1 remains active and stored; the UI reports unsaved or migration-failed, not saved;
+- if a later external change appears, migration is stale and blocked rather than overwritten;
+- if persistence succeeds but the UI cannot activate it, the persisted v2 value remains the authoritative stored candidate and recovery must classify it before editing;
+- no destructive `removeItem`, backup deletion, or silent reset is permitted;
+- preserve the exact v1 raw text and a v1 backup export until explicit owner replacement/discard after successful v2 persistence.
+
+JSON export/backup can contain v1 or v2:
+
+- v1 restore follows existing strict v1 validation and unknown-property review;
+- v2 restore follows v2 validation and may activate v2 only after confirmation and persistence;
+- imports of v1 never migrate automatically; migration remains the separate explicit action;
+- uploaded backup bytes remain independently retained, and byte-exact export rules in §4.6 are unchanged;
+- localStorage JavaScript-string export rules remain unchanged and separate from uploaded-file bytes.
+
+### 6.4 New-installation and unmigrated-v1 lifecycle
+
+#### New installations
+
+A new installation starts in v2, not v1. It has no existing ledger key and receives an empty v2 ledger in memory only; startup performs no write. The first successful user mutation persists v2. No v1 migration record or historical-sale migration metadata is created because no v1 ledger exists.
+
+#### Existing v1 ledgers
+
+An existing valid v1 ledger remains usable after Stage 1 before migration:
+
+- v1 startup classification remains accepted;
+- normal v1 mutations remain available only while the tab owns the existing writer lock;
+- v1 sales, expenses, allocations, settings, and payments remain readable and exportable;
+- v1 JSON export remains available as a known-compatible backup;
+- no v1-to-v2 field, settlement, customer snapshot, or review field is silently added.
+
+The owner explicitly initiates migration from v1 status/recovery UI. Migration is not an export-only action and is not triggered by startup, backup restore, a sale mutation, or a normal v1 save.
+
+Cancellation before the verified backup or before migration confirmation leaves the v1 ledger active and unchanged. Cancellation after backup verification but before replacement also leaves v1 unchanged; it does not invalidate or delete the downloaded backup. Migration failure, stale storage, lock contention, validation failure, or write failure leaves v1 active/stored and exported; no candidate is activated.
+
+If migration is postponed or fails, v1 is the continuing active schema. It remains readable and exportable until the owner later confirms migration. The app must not treat postponement or failure as evidence of a successful v2 migration.
+
+After browser closure/reload, the app has no automatic access to the downloaded v1 backup. Recovery or downgrade requires the owner to re-select the external file and successfully verify it; missing or failed verification leaves v2 migration/recovery operations unavailable.
+
+Stage 1 must contain one version-aware validator and coordinator boundary supporting both v1 and v2 ledgers. It must not force v1 startup data through v2 or force v2 startup data through v1. Both schemas must be accepted where appropriate, with v1 conversion occurring only through the confirmed migration operation.
+
+### 6.5 Older application tabs and rollback compatibility
+
+Older application tabs may have no v2 parser or unknown-property allow-list. The expected behavior after migration is:
+
+- an older tab must reclassify v2 through its startup or storage-event path as unsupported or unfamiliar data;
+- it must become read-only and must not attempt to project v2 fields into v1;
+- it must not call `setItem`, clear the ledger key, restore an empty v1 ledger, or rewrite v2 into v1;
+- storage-event and stale-baseline checks must block ordinary older-tab writes;
+- the older tab may export the v2 raw data or preserve its original raw value for later compatible review.
+
+Both application versions must use the same actual exclusive Web Lock name. Repository inspection identified the current construction:
+
+```text
+PILOT_LOCK_NAME = `fundflox:pilot:${PILOT_LEDGER_STORAGE_KEY}`
+PILOT_LEDGER_STORAGE_KEY = "fundflox.pilot.ledger.v1"
+effective current name = "fundflox:pilot:fundflox.pilot.ledger.v1"
+```
+
+This is a repository-inspection finding, not browser or cross-version verification. Stage 1 must verify this exact name in source and test/browser behavior showing both versions contend for the same exclusive lock. The specification must not invent a replacement lock name. Older or future implementations that change or omit this name are incompatible and must fail closed rather than race.
+
+Rollback after successful v2 migration is never automatic. Reverting application code does not make v2 data usable by v1 code. A downgrade is an explicit operation that:
+
+1. exports and verifies the complete v2 data;
+2. validates a lossless v1 projection candidate;
+3. reports any information that cannot be represented in v1;
+4. requires separate owner confirmation;
+5. acquires the same writer lock and passes stale-baseline checks;
+6. persists v1 atomically only after all validation succeeds;
+7. preserves the v2 backup for recovery and never deletes it automatically.
+
 ## 7. Exact files and functions affected
 
 ### 7.0 Implementation phases and ledger-mutation convergence
 
-Implementation, if separately approved, must proceed in ordered phases:
+Implementation, if separately approved, must proceed only in the following ordered stages. Stage 0 makes no code or test changes. Each implementation stage requires separate approval after the preceding stage.
 
-1. **Inventory and baseline preservation:** identify every ledger read, mutation, and persistence path in `app/page.tsx`, the pilot ledger modules, effects, handlers, backup/recovery flows, and tests. Confirm the baseline `git status` and preserve all pre-existing modified and untracked files.
-2. **Validation compatibility update:** implement only the approved missing and explicit-null `operatingDayOverrides` cases, with separate tests for each; preserve rejection of every other malformed value and the unknown-property preflight. Add no other compatibility or normalization behavior.
-3. **Coordinator and persistence boundary:** before implementation is considered complete, identify and account for every ledger mutation pathway and persistence mechanism in the inventory below. Implement the sole-authoritative coordinator and injected storage adapter, route every inventoried mutation through it, and remove every competing ledger persistence/source-of-truth mechanism.
-4. **Dashboard integration:** replace direct ledger persistence/effects and direct mutation-state routing with coordinator snapshots and operations; keep theme persistence separate.
-5. **Deletion and recovery:** remove sale/expense deletion; preserve payments; implement persist-before-activate restore/replacement and raw-data protection.
-6. **Verification:** add only the scoped tests and run the existing test/type/lint/build commands if implementation approval is later granted.
+1. **Stage 0 — Architecture decision:** finalize the v2 schema, migration policy, key strategy, unknown-property compatibility, backup rules, and single-writer recovery rules.
+2. **Stage 1 — Migration and data-integrity foundation:** implement v1/v2 fixtures and validators, migration tests, atomic persistence, stale/incompatible concurrent-write protection, failure recovery, and backup v1/v2 compatibility.
+3. **Stage 2 — Sale settlement:** implement Record Sale settlement choices, full-payment defaults, partial payments, explicit On Credit, and optional customer-name snapshots.
+4. **Stage 3 — Clear owed bill:** implement confirmed append-only actual-payment recording, partial and full settlement, and cancellation safety.
+5. **Stage 4 — Reporting:** update dashboard summaries and CSV reporting for full, partial, credit, and Unverified historical balances.
+
+The Stage 1 implementation inventory must identify every ledger read, mutation, and persistence path in `app/page.tsx`, the pilot ledger modules, effects, handlers, backup/recovery flows, and tests. It must confirm the baseline `git status` and preserve all pre-existing modified and untracked files.
 
 The inventory is a prerequisite for implementing and verifying coordinator convergence; do not assume the listed examples are exhaustive. Identify every direct and indirect ledger mutation, state-update, and persistence pathway in the existing code. The coordinator implementation phase is not complete unless the inventory proves that every pathway reaches the coordinator or an approved coordinator recovery operation:
 
@@ -1016,8 +1374,55 @@ The compatibility fixture must be copied from the shape already used in `tests/p
 | Payment before sale | Reject customer payment dated before sale |
 | Payment before expense | Reject expense payment dated before expense |
 | Sale payment exceed total | Reject customer payment sum greater than sale total |
+| Sale settlement choices | Accept Cash, Transfer, POS, Others, and On Credit; reject On Credit as a payment method |
+| Full-payment default | Selecting an actual payment channel for a new sale defaults Amount paid to the full sale amount |
+| Partial sale payment | An edited positive Amount paid below the total creates one payment and leaves the exact remainder outstanding |
+| Intentional credit | On Credit sets Amount paid to zero and creates no payment record |
+| Credit amount validation | Reject a positive Amount paid while On Credit is selected |
+| Actual-channel zero payment | Reject zero Amount paid under Cash, Transfer, POS, or Others and require On Credit when no money is received |
+| Zero-value payment rejection | No zero-value payment record is created for any channel |
+| Channel switching | Switching between actual channels preserves a manually entered Amount paid |
+| Immutable sale total | Recording an initial or later payment never changes the original sale total |
+| Outstanding calculation | Balance at a reporting date equals original sale total minus valid payments dated on or before that date |
+| Historical v1 balance | A v1 sale with no payment entries is classified Unverified historical balance, not confirmed paid or credit |
+| Historical intent is not inferred | A payment method or another stored field does not cause an unrecorded payment or credit classification |
+| Atomic migration failure | Failed candidate validation or persistence leaves the original data and recovery/export options intact and does not activate the candidate |
+| V2 schema validation | Accept only version 2 with complete v2 fields, valid settlement variants, optional trimmed customer snapshots, and the approved historical-review status |
+| V1-to-v2 data preservation | Migration preserves every v1 sale, expense, allocation, setting, payment, ID, date, and kobo value exactly |
+| V1 migration no payments | A v1 sale with no payments migrates to settlement `historical-unverified` with review status `unverified` |
+| V1 migration with payments | A v1 sale with existing payments migrates to `historical-with-payments` without inferring paid or credit intent |
+| V1 migration zero-total | A valid v1 zero-total sale migrates as `historical-zero-total` without changing the total or adding a payment |
+| New v2 zero-total | A newly created zero-total sale gets settlement `zero-total`, no payment, and no actual-channel entry |
+| V1 zero-total preserved | A valid v1 zero-total record remains unchanged by validation and migration |
+| Full-payment zero/partial invalid | Reject full-payment settlement for a zero total or for payments that sum below or above the positive total |
+| Partial-payment invalid totals | Reject partial-payment settlement for a zero total or a fully paid positive total |
+| On-Credit payment invalid | Reject on-credit settlement when the sale has any payment entry |
+| Zero-total payment invalid | Reject zero-total settlement when any payment entry exists |
+| Historical-zero-total mismatch | Reject historical-zero-total settlement for a nonzero sale total |
+| Historical-unverified invalid review | Reject historical-unverified when review status is missing or not `unverified`/`owner-reviewed` |
+| Historical variants newly created | Reject historical-with-payments, historical-unverified, and historical-zero-total on newly created sales |
+| Zero-total misclassification | Reject newly created zero-total sales classified as On Credit or full-payment |
+| Historical owner review | Persisting `owner-reviewed` changes review status only and creates no payment or change in outstanding balance |
+| Owner review financial neutrality | Owner review changes no sale total, received amount, payment array, or outstanding balance |
+| Migration confirmation | Cancellation or lock/stale/baseline failure makes zero ledger writes and leaves v1 active |
+| Migration write failure | The v1 raw value remains unchanged and exportable; the v2 candidate remains retryable but inactive |
+| Durable v1 backup required | Migration is blocked unless the exact v1 JSON text is downloaded, re-selected, decoded, and digest-verified |
+| Durable backup mismatch | Digest or decoded-text mismatch blocks migration and preserves v1 |
+| Download verification survives reload | The app makes no automatic download claim after browser closure/reload; the owner re-selects and verifies the external backup before recovery |
+| Migration same-key coordination | Migration and ordinary writes use the one existing ledger key and one writer lock; no parallel live key is introduced |
+| New installation v2 | A missing key starts an empty v2 ledger in memory and performs no startup write |
+| Unmigrated v1 lifecycle | A valid v1 ledger remains editable/exportable and is never implicitly converted |
+| Migration cancellation | Cancellation leaves v1 active and storage unchanged while retaining the verified backup |
+| Older tab v2 protection | A tab without v2 support sees v2 as unsupported/unfamiliar, stays read-only, and makes no write |
+| Older tab stale baseline | An older tab cannot overwrite v2 during storage events or stale-baseline mismatch |
+| Exact lock-name compatibility | Browser/source verification proves both versions contend on `fundflox:pilot:fundflox.pilot.ledger.v1` |
+| Migration write race | Migration cannot race with an ordinary write; stale or lock-contending writes make zero conflicting writes |
+| Explicit v1 downgrade | Any downgrade is validated, confirmed, and persisted atomically with a preserved v2 export |
+| V1/V2 backup restore | Restore v1 or v2 through version-specific validation and confirmation; v1 never migrates silently; v2 activates only after persistence |
 | Expense payment exceed total | Reject expense payment sum greater than expense amount |
 | Invalid payment method | Reject unsupported payment method |
+| Clear owed bill payment | Appends a valid payment against the original sale, bounded by its remaining balance and dated no earlier than the sale |
+| Clear owed bill cancellation | Cancelling leaves the ledger, payment history, balance, and storage unchanged |
 | Storage read success | Valid JSON returns a saved ledger result |
 | Storage read missing | Missing key creates an in-memory `new` ledger with no persisted revision and performs no write |
 | Storage read missing value | Empty-string key value is treated as present corrupted data, not a missing key |
@@ -1074,7 +1479,7 @@ The compatibility fixture must be copied from the shape already used in `tests/p
 | Corrupt restore success | Corrupt raw string is replaced only after explicit confirmation and successful setItem |
 | Restore no conversion | Unsupported version and unfamiliar properties are rejected/protected; no data is silently projected or converted |
 | Multi-tab writer lock | Simulate lock success, contention, release, and retry; only the lock owner may commit |
-| Web Lock hold/release semantics | Mock an acquired callback: lock remains held until its holding promise resolves; aborting the signal after grant does not release it; aborting a still-pending request cancels acquisition |
+| Web Lock hold/release semantics | Mock an acquired callback: lock remains held until its holding promise resolves; no `signal` is passed alongside `ifAvailable`; pending generation cancellation does not abort an acquired lock |
 | Stale external change | External raw-value mismatch marks stale and blocks writes without discarding in-memory changes |
 | Unsaved JSON export | Export uses the in-memory ledger, not `localStorage` |
 | Unsaved CSV export | CSV uses the in-memory ledger, not `localStorage` |
@@ -1103,6 +1508,12 @@ The compatibility fixture must be copied from the shape already used in `tests/p
 | Pending upload replacement | Select a second backup while one is pending; verify explicit discard/replace confirmation is required |
 | Upload release after success | Verify retained upload is cleared only after persistence and active-ledger replacement both succeed |
 | Confirmation cancel | Verify existing active and persisted ledger remain unchanged |
+| Clear owed bill confirmation | Verify wording confirms money was actually received, permits amount and actual channel entry, and does not describe an administrative write-off |
+| Clear owed bill partial settlement | Record less than the outstanding amount; verify a new payment is appended and the exact remainder remains |
+| Clear owed bill full settlement | Record the full remainder; verify balance becomes zero and the sale and prior payments remain visible |
+| On Credit form behavior | Verify amount is zero, no payment is recorded, and a positive amount cannot be submitted |
+| Actual channel switching | Edit Amount paid, change Cash/Transfer/POS/Others, and verify the entered amount is preserved |
+| Unverified historical balance | Seed a v1 sale with no payments; verify it is not shown as confirmed paid or confirmed credit |
 | Restore success | Verify storage and UI both show the candidate |
 | Restore write failure | Simulate `setItem` failure and verify active state and existing stored content are unchanged |
 | Unsaved navigation | Navigate views and verify the in-memory ledger remains visible |
@@ -1122,6 +1533,17 @@ The compatibility fixture must be copied from the shape already used in `tests/p
 | Confirmation warning | Confirm no silent destructive action remains |
 | Reload after write failure | Verify unsaved ledger is unavailable after reload and export was offered |
 | Reload after successful write | Verify successful ledger persists |
+| Verified v1 migration backup | Download and re-select the v1 backup; verify digest and exact text before replacement |
+| Migration backup failure | Disconnect file read, mismatch digest, or cancel verification; verify v1 remains stored and active |
+| Reload with unmigrated v1 | Reload and verify v1 remains readable/exportable with no implicit migration |
+| Backup unavailable after closure | Close/reload after migration; verify the app does not claim or use a backup until the owner re-selects a verifiable external file |
+| Re-selected backup verification | After reload, re-select a v1 backup and verify strict decoding/digest/text before recovery or downgrade |
+| Re-selected backup failure | After reload, reject an unavailable, unreadable, mismatched, or invalid backup and make no recovery/downgrade operation |
+| IndexedDB not sole backup | Verify any IndexedDB convenience copy is not treated as an owner-verified external backup |
+| New installation v2 | Clear the test key; reload and verify an empty v2 ledger is in memory and is not written at startup |
+| Older tab v2 protection | Open an older build against migrated v2; verify it is read-only and makes no ledger write |
+| Migration ordinary-write race | Hold the writer lock with migration and an ordinary write; verify only the owner and baseline permit one operation |
+| Explicit downgrade | Verify application downgrade is blocked or routed through explicit validated restore, never automatic |
 
 Vitest should cover validation and the storage adapter.
 
@@ -1158,6 +1580,40 @@ No browser-test dependency is required for this milestone.
 | Invalid dates are rejected | Vitest |
 | Payments cannot precede source records | Vitest |
 | Payments cannot exceed source records | Vitest |
+| Record Sale distinguishes full payment, partial payment, and intentional credit | Vitest and browser verification |
+| On Credit has zero paid and no payment record; positive paid is rejected | Vitest and browser verification |
+| Actual channels never accept zero paid | Vitest and browser verification; no zero-value payment record is created |
+| Clear owed bill records actual receipts as appended payments and supports partial/full settlement | Vitest and browser verification |
+| Cancelling Clear owed bill makes no financial or storage change | Vitest and browser verification |
+| Outstanding balance uses the immutable sale total and valid payments through the reporting date | Vitest |
+| v1 sales without payments remain Unverified historical balances | Vitest and browser verification |
+| Historical payment intent is never inferred and no artificial payment is created | Vitest and browser verification |
+| Migration activates only after the complete candidate is validated and persisted | Vitest and browser verification |
+| V2 migration preserves v1 records exactly | Vitest fixtures verify sales, expenses, allocations, settings, IDs, payments, dates, and kobo values remain unchanged |
+| V1 sales without payments remain Unverified after migration | Vitest and browser verification; migration adds review status only and no payment |
+| Historical review status does not invent or remove money | Vitest and browser verification |
+| Owner review is inspection-only | Vitest and browser verification prove no total, payment, received amount, or balance changes |
+| Zero-total v2 sales require no payment | Vitest and browser verification |
+| Zero-total historical v1 records remain unchanged | Vitest migration fixture preserves the zero total and adds no payment |
+| Complete settlement union is validated | Vitest rejects every invalid settlement/total/payment/status combination for all seven variants |
+| Historical settlement variants are migration-only | Vitest rejects historical-with-payments, historical-unverified, and historical-zero-total on newly created sales |
+| Full/partial settlement totals are strict | Vitest rejects full-payment with zero/partial totals and partial-payment with zero/full totals |
+| On-Credit and zero-total forbid payments | Vitest rejects payment entries under on-credit or zero-total |
+| Zero-total sale is not misclassified | Vitest rejects newly created zero-total sales classified as On Credit or full-payment |
+| Historical review status is valid | Vitest rejects historical-unverified with missing or invalid review status |
+| New installation starts v2 | Vitest and browser verification confirm no startup write and an empty v2 in-memory ledger |
+| Unmigrated v1 remains usable | Vitest and browser verification confirm v1 reads, writes, and exports continue without migration |
+| Verified v1 backup gates migration | Browser verification proves migration is blocked until download/re-import/digest verification succeeds |
+| V1 backup is reload-reselected | Browser closure/reload makes no backup claim until the owner re-selects and the app verifies the external file |
+| Older tabs are read-only with v2 | Browser verification confirms unsupported v2 data is not projected or written |
+| Older tabs cannot stale-overwrite v2 | Storage-event/stale-baseline tests and browser verification make zero conflicting writes |
+| Same lock name is verified | Stage 1 source and browser verification confirms `fundflox:pilot:fundflox.pilot.ledger.v1` is shared; unverified environments fail closed |
+| Migration races are prevented | Vitest and browser verification prove ordinary writes and migration are mutually exclusive under the writer lock |
+| Downgrade is explicit and recoverable | Source and Vitest/browser verification prove no automatic v2-to-v1 rollback |
+| Migration requires confirmation and one successful persisted write | Vitest and browser verification |
+| V1 and v2 backups restore compatibly | Vitest and byte/browser verification |
+| Same-key migration is coordinated by the existing writer lock | Vitest and browser verification |
+| Customer identity is optional, trimmed, and stored as a sale snapshot without a customer registry | Vitest and browser verification after Stage 0 |
 | Missing or incorrectly typed required fields are rejected, while legacy empty descriptive strings remain readable | Vitest |
 | Storage write failure is not success | Vitest and browser verification |
 | Initial read failure is `unavailable`; a later write failure for an established ledger is `unsaved` | Vitest state-transition tests and browser verification |
@@ -1171,7 +1627,7 @@ No browser-test dependency is required for this milestone.
 | Competing ledger persistence is removed | Source inspection and tests confirm no React effect, handler, restore path, reducer, or second coordinator directly writes/persists the ledger outside the coordinator |
 | `retryLatest` checks the known baseline before writing | Vitest: matching baseline writes; mismatch/read failure makes zero writes and preserves candidate |
 | Only the Web Lock owner can edit | Vitest coordinator gate tests and two-tab browser verification; unsupported browsers stay read-only |
-| Web Lock release uses the holding promise; AbortController only cancels pending acquisition | Vitest lease-manager tests and browser verification |
+| Web Lock release uses the holding promise; pending cancellation does not pass `signal` with `ifAvailable` | Vitest lease-manager tests and browser verification |
 | Strict Mode lifecycle creates no duplicate coordinator or false writer ownership | Vitest lifecycle test and development browser verification |
 | Stale snapshots cannot overwrite changes | Vitest coordinator tests and two-tab/external-change browser verification |
 | Same-area `StorageEvent.key === null` marks stale and blocks writes | Vitest and two-tab browser verification |
@@ -1216,10 +1672,13 @@ No browser-test dependency is required for this milestone.
 - Do not alter existing fields or monetary values.
 - Never overwrite an unresolved corrupted value during rollback or startup.
 - Do not remove the ability to restore a valid exported backup.
-- Roll back UI code and storage-module use together if a restore defect is found.
-- Do not roll back or overwrite browser ledger data.
-- Keep a valid exported JSON copy before testing restore behavior.
-- Do not add or execute a database migration as part of rollback.
+- Keep both v1 and v2 backups when application code is reverted or upgraded.
+- A code-only rollback does not convert v2 data to v1 and must not activate v1 projection logic automatically.
+- Older application code encountering v2 must remain read-only/protected, not overwrite or reset v2.
+- Any downgrade must be a separately confirmed, validated v2-to-v1 operation with an exported v2 backup preserved.
+- After browser closure/reload, no migration or downgrade backup is assumed available. The owner must re-select the external v1 backup and the app must verify it before recovery or downgrade.
+- IndexedDB convenience copies never replace this external verification requirement.
+- Never perform an automatic database migration or browser localStorage rollback.
 
 ### Known non-goals
 
@@ -1249,17 +1708,80 @@ Use `npx.cmd` or `npm.cmd` if the Windows PowerShell execution policy blocks `.p
 
 No SQL, database, dependency installation, source migration, commit, or push is required for FF-M1.
 
-## 13. Confirmed design and remaining engineering choices
+## 13. Confirmed design and staged implementation approval
 
-The Revision 3 architecture is accepted in principle. Revision 3.2 retains the Revision 3.1 storage key, v1 shape, unknown-property preflight, no-startup-write rule, single coordinator, Web Locks single-writer policy, read-only fallback, storage-event monitoring, persist-before-activate recovery, localStorage raw-data preservation, and deletion restrictions. It adds only the separate uploaded-file byte-preservation correction. This assignment confirms that correction; it does not authorise implementation.
+The storage-integrity architecture remains accepted in principle. Revision 3.3.3 corrects Web Lock request options and finalizes the complete v2 settlement union and post-reload backup recovery behavior. It retains the existing v1 compatibility preflight, no-startup-write rule, single coordinator, Web Locks single-writer policy, read-only fallback, storage-event monitoring, persist-before-activate recovery, localStorage raw-data preservation, and deletion restrictions. It also retains byte-exact uploaded-backup preservation and all sales-settlement decisions in §5. No part of this specification authorises implementation.
 
-The following implementation details still require ordinary engineering selection and review, but do not change the accepted architecture:
+### Stage 0 — Architecture decision
 
-1. Select a finite retry bound for unique-ID generation and define the concrete ID source/fallback. Verify collision exhaustion is explicit and side-effect-free.
-2. Select the concrete stable-ref/runtime-owner structure for React Strict Mode and the Web Lock lease manager. Preserve the lifecycle rules above and test setup-cleanup-setup races.
-3. Decide whether browser-only scenarios (two-tab lock contention, `localStorage.clear()`, file download and decoding) are verified through an existing browser harness or documented manual Chromium checks. Do not add a dependency without a separate need.
-4. Choose user-facing wording for the read-only, stale, recovery-candidate-retained, and storage-check-error notices without collapsing the underlying state distinctions.
+Finalize:
 
-No unresolved database/provider/authentication decision is introduced by FF-M1. Implementation approval remains separate and is still required before any source-code changes.
+- the proposed v2 schema and version identification;
+- explicit settlement representation;
+- optional customer-name snapshot;
+- persistent owner-review status for Unverified v1 sales;
+- controlled migration behavior and explicit owner confirmation;
+- preservation of v1 records, settings, and payments;
+- atomic validation, persistence-before-activation, and failure recovery;
+- approve the same-key strategy and verify it against existing Web Lock/multi-tab behavior;
+- v1/v2 backup export and restore compatibility;
+- incompatible concurrent-write and stale-baseline protection.
 
-**Authorisation status:** SPECIFICATION REVISION COMPLETE — IMPLEMENTATION NOT AUTHORISED
+Stage 0 makes no code or test changes.
+
+### Stage 1 — Migration and data-integrity foundation
+
+Implement only after separate approval:
+
+- v1 and v2 fixtures and validators;
+- controlled migration tests;
+- atomic persistence and recovery tests;
+- same-key/single-writer migration tests;
+- stale and incompatible concurrent-write tests;
+- v1/v2 backup export and restore compatibility tests.
+
+Stage 1 must not implement Record Sale settlement UI or Clear owed bill UI.
+
+### Stage 2 — Sale settlement
+
+Implement only after separate approval:
+
+- Record Sale actual-channel choices and full-payment defaults;
+- positive partial-payment entry;
+- explicit On Credit with no payment record;
+- optional trimmed customer-name snapshot;
+- exact-kobo and immutable-total validation.
+
+### Stage 3 — Clear owed bill
+
+Implement only after separate approval:
+
+- confirmed actual-money-received prompt;
+- one actual channel;
+- positive partial/full payment;
+- append-only payment history and cancellation safety.
+
+### Stage 4 — Reporting
+
+Implement only after separate approval:
+
+- dashboard summaries;
+- CSV reporting;
+- full, partial, credit, and Unverified historical-balance presentation.
+
+The dedicated Debt page, CRM/customer registry, database/provider migration, Google login, Gemini, and all other separate work remain outside this scope.
+
+### Remaining implementation choices
+
+These choices do not alter the approved architecture or Stage boundaries:
+
+1. Select a finite retry bound for unique-ID generation and the concrete ID source/fallback.
+2. Select the concrete stable-ref/runtime-owner structure for React Strict Mode and the Web Lock lease manager.
+3. Decide whether browser-only scenarios use an existing browser harness or documented manual Chromium checks.
+4. Finalize non-semantic user-facing wording for read-only, stale, recovery-candidate, storage-check, and actual-payment-confirmation notices.
+5. Verify the effective Web Lock name against real cross-build/browser behavior during Stage 1; repository inspection alone is not browser verification.
+6. Select the concrete digest implementation and browser file-hash UI details for verified downloadable v1 backups.
+
+No database/provider/authentication decision is introduced by this specification. Implementation approval remains separate and is still required before any source-code changes.
+
+**Final status:** SPECIFICATION ONLY — IMPLEMENTATION NOT AUTHORIZED.

@@ -75,6 +75,7 @@ describe("PilotLedgerCoordinator", () => {
 
   it("isolates the active ledger when a mutator changes its input and throws", () => {
     const storage = new MemoryStorage();
+    storage.value = JSON.stringify(createEmptyLedger());
     const coordinator = new PilotLedgerCoordinator(storage);
     coordinator.setWriterAccess({ state: "owner" });
     coordinator.initialize();
@@ -89,11 +90,12 @@ describe("PilotLedgerCoordinator", () => {
     expect(coordinator.getSnapshot()).toBe(before);
     expect(storage.writes).toHaveLength(0);
     const status = coordinator.getSnapshot().storage;
-    expect(status.state === "new" && status.ledger.businessName).toBe("");
+    expect(status.state === "saved" && status.ledger.businessName).toBe("");
   });
 
   it("isolates the active ledger when a mutator changes its input and returns invalid data", () => {
     const storage = new MemoryStorage();
+    storage.value = JSON.stringify(createEmptyLedger());
     const coordinator = new PilotLedgerCoordinator(storage);
     coordinator.setWriterAccess({ state: "owner" });
     coordinator.initialize();
@@ -109,11 +111,12 @@ describe("PilotLedgerCoordinator", () => {
     expect(coordinator.getSnapshot()).toBe(before);
     expect(storage.writes).toHaveLength(0);
     const status = coordinator.getSnapshot().storage;
-    expect(status.state === "new" && status.ledger.businessName).toBe("");
+    expect(status.state === "saved" && status.ledger.businessName).toBe("");
   });
 
   it("persists a successful mutation made to the isolated input copy", () => {
     const storage = new MemoryStorage();
+    storage.value = JSON.stringify(createEmptyLedger());
     const coordinator = new PilotLedgerCoordinator(storage);
     coordinator.setWriterAccess({ state: "owner" });
     coordinator.initialize();
@@ -347,5 +350,36 @@ describe("PilotLedgerCoordinator", () => {
       ledger: { businessName: "Shop" },
     });
     expect(coordinator.getSnapshot().operationError).toBe("read blocked");
+  });
+
+  it("migrates a saved v1 ledger to v2 only through an atomic persisted replacement", () => {
+    const original = {
+      ...createEmptyLedger(),
+      businessName: "Original",
+      sales: [{
+        id: "sale-1",
+        date: "2026-12-10",
+        description: "Design",
+        category: "Design",
+        totalKobo: 100,
+        payments: [],
+      }],
+    };
+    const storage = new MemoryStorage();
+    storage.value = JSON.stringify(original);
+    const coordinator = new PilotLedgerCoordinator(storage);
+    coordinator.setWriterAccess({ state: "owner" });
+    coordinator.initialize();
+
+    expect(coordinator.migrateV1ToV2(original).ok).toBe(true);
+    const status = coordinator.getSnapshot().storage;
+    expect(status.state).toBe("saved");
+    if (status.state !== "saved") throw new Error("Expected saved ledger.");
+    expect(status.ledger.version).toBe(2);
+    if (status.ledger.version !== 2) throw new Error("Expected v2 ledger.");
+    expect(status.ledger.sales[0]).toMatchObject({
+      historicalReviewStatus: "unverified",
+      settlement: { kind: "historical-unverified" },
+    });
   });
 });

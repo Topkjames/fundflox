@@ -27,6 +27,7 @@ import {
   outstandingSaleKobo,
   sumPayments,
 } from "../lib/pilot/ledger";
+import { resolveInitialPayment, type InitialPaymentChoice } from "../lib/pilot/initialPayment";
 import { formatNaira, nairaToKobo } from "../lib/finance/money";
 import { answerWorkSphere } from "../lib/pilot/worksphere";
 import { PilotLedgerCoordinator, PilotStorageStatus, PilotWriterAccess } from "../lib/pilot/ledgerCoordinator";
@@ -38,10 +39,21 @@ import {
   isPilotLedgerStorageEvent,
   PILOT_LEDGER_STORAGE_KEY,
   PilotLedgerReadResult,
+  PilotLedgerData,
 } from "../lib/pilot/storage";
 
 const THEME_STORAGE_KEY = "fundflox.pilot.theme.v1";
 const PILOT_LOCK_NAME = `fundflox:pilot:${PILOT_LEDGER_STORAGE_KEY}`;
+type Theme = "light" | "dark";
+type TextSize = "normal" | "large" | "extra-large";
+
+function isTheme(value: unknown): value is Theme {
+  return value === "light" || value === "dark";
+}
+
+function isTextSize(value: unknown): value is TextSize {
+  return value === "normal" || value === "large" || value === "extra-large";
+}
 const WEEKDAYS = [
   { value: 1, label: "Mon" },
   { value: 2, label: "Tue" },
@@ -62,7 +74,7 @@ interface HomeRuntime {
 
 type PendingUpload =
   | { file: File; state: "reading" }
-  | { file: File; state: "valid"; candidate: LedgerData; overrideDefaulted: boolean }
+  | { file: File; state: "valid"; candidate: PilotLedgerData; overrideDefaulted: boolean }
   | { file: File; state: "invalid"; reason: string }
   | { file: File; state: "compatibility-review"; paths: readonly string[] }
   | { file: File; state: "unsupported-version"; version: unknown };
@@ -139,7 +151,7 @@ function downloadFile(blob: Blob, fileName: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
-function ledgerFromStatus(status: PilotStorageStatus): LedgerData | null {
+function ledgerFromStatus(status: PilotStorageStatus): PilotLedgerData | null {
   switch (status.state) {
     case "new":
     case "saved":
@@ -366,6 +378,7 @@ export default function Home() {
   const storageStatus = snapshot.storage;
   const ledger = ledgerFromStatus(storageStatus);
   const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [textSize, setTextSize] = useState<TextSize>("normal");
   const [themeReady, setThemeReady] = useState(false);
   const [themeWarning, setThemeWarning] = useState("");
   const [page, setPage] = useState<"overview" | "activity" | "plan">("overview");
@@ -411,8 +424,17 @@ export default function Home() {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       try {
-        const savedTheme = window.localStorage.getItem(THEME_STORAGE_KEY);
-        if (savedTheme === "light" || savedTheme === "dark") setTheme(savedTheme);
+        const savedPreference = window.localStorage.getItem(THEME_STORAGE_KEY);
+        if (savedPreference === "light" || savedPreference === "dark") {
+          setTheme(savedPreference);
+        } else if (savedPreference) {
+          const parsed: unknown = JSON.parse(savedPreference);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            const preference = parsed as Record<string, unknown>;
+            if (isTheme(preference.theme)) setTheme(preference.theme);
+            if (isTextSize(preference.textSize)) setTextSize(preference.textSize);
+          }
+        }
       } catch (error) {
         setThemeWarning(error instanceof Error ? error.message : "The theme preference could not be read.");
       } finally {
@@ -430,13 +452,14 @@ export default function Home() {
   useEffect(() => {
     if (!themeReady) return;
     document.documentElement.dataset.theme = theme;
+    document.documentElement.dataset.textSize = textSize;
     try {
-      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+      window.localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify({ theme, textSize }));
     } catch (error) {
       const message = error instanceof Error ? error.message : "The theme preference could not be saved.";
       window.queueMicrotask(() => setThemeWarning(message));
     }
-  }, [theme, themeReady]);
+  }, [theme, textSize, themeReady]);
 
   const updatePendingUpload = (upload: PendingUpload | null) => {
     pendingUploadRef.current = upload;
@@ -444,7 +467,7 @@ export default function Home() {
   };
 
   const summary = useMemo(
-    () => ledger ? calculateLedgerSummary(ledger, period, selectedDate) : null,
+    () => ledger?.version === 1 ? calculateLedgerSummary(ledger, period, selectedDate) : null,
     [ledger, period, selectedDate],
   );
 
@@ -452,7 +475,7 @@ export default function Home() {
   const canReplace = snapshot.writerAccess.state === "owner";
   const rawValue = protectedRawValue(storageStatus);
 
-  if (!ledger || !summary) {
+  if (!ledger || ledger.version !== 1 || !summary) {
     return (
       <main className="loading-screen">
         <div className="load-card">
@@ -553,6 +576,9 @@ export default function Home() {
     const method = String(form.get("method")) as LedgerPaymentMethod;
     const isSale = "totalKobo" in target;
     const result = coordinator.commit((current, allocateId) => {
+      if (current.version !== 1) {
+        throw new Error("Sale and expense payments remain unavailable until v2 settlement controls are enabled.");
+      }
       if (isSale) {
         const sale = current.sales.find((item) => item.id === target.id);
         if (!sale) throw new Error("The selected sale is no longer available.");
@@ -606,6 +632,9 @@ export default function Home() {
     if (entryKind === "allocation") {
       if (!category) return setEntryError("Enter what this set-aside is for.");
       const result = coordinator.commit((current, allocateId) => {
+        if (current.version !== 1) {
+          throw new Error("Record entry remains unavailable until v2 settlement controls are enabled.");
+        }
         const allocation: LedgerAllocation = {
           id: allocateId("allocation"),
           date,
@@ -618,17 +647,26 @@ export default function Home() {
       setNotice("Set-aside recorded. It is planning only, not an expense or cash transfer.");
     } else {
       if (!description || !category) return setEntryError("Add a description and choose a category.");
-      const initialPaymentValue = form.get("initialPayment");
-      const initialPayment = readAmount(initialPaymentValue);
-      if (typeof initialPaymentValue === "string" && initialPaymentValue.trim() !== "" && initialPayment === null) {
-        return setEntryError("Enter a valid received or paid amount, or leave it blank.");
+      const partialPayment = readAmount(form.get("initialPayment"));
+      let initialPaymentKobo: number | null;
+      try {
+        initialPaymentKobo = resolveInitialPayment(
+          form.get("paymentStatus"),
+          amount,
+          partialPayment,
+        );
+      } catch (error) {
+        return setEntryError(error instanceof Error ? error.message : "Check the payment amount.");
       }
-      const initialPaymentKobo = initialPayment ?? 0;
-      if (initialPaymentKobo > amount) return setEntryError("Received or paid cannot exceed the record amount.");
-      const method = String(form.get("method")) as LedgerPaymentMethod;
+      const method: LedgerPaymentMethod = initialPaymentKobo === null
+        ? "cash"
+        : String(form.get("method")) as LedgerPaymentMethod;
       const kind = entryKind;
       const result = coordinator.commit((current, allocateId) => {
-        const payments: LedgerPayment[] = initialPaymentKobo
+        if (current.version !== 1) {
+          throw new Error("Record entry remains unavailable until v2 settlement controls are enabled.");
+        }
+        const payments: LedgerPayment[] = initialPaymentKobo !== null
           ? [{
               id: allocateId("payment"),
               date,
@@ -728,6 +766,9 @@ export default function Home() {
   const toggleSelectedOpenDay = () => {
     let wasOperatingDay = false;
     const result = coordinator.commit((current) => {
+      if (current.version !== 1) {
+        throw new Error("Operating-day overrides remain unavailable until v2 controls are enabled.");
+      }
       wasOperatingDay = calculateLedgerSummary(current, period, selectedDate).isOperatingDay;
       return {
         ...current,
@@ -951,6 +992,20 @@ export default function Home() {
                     <button className="button button-primary" type="submit">Save shop plan</button>
                   </fieldset>
                 </form>
+                <div className="text-size-setting">
+                  <label htmlFor="text-size">Text size</label>
+                  <select
+                    id="text-size"
+                    value={textSize}
+                    onChange={(event) => {
+                      if (isTextSize(event.target.value)) setTextSize(event.target.value);
+                    }}
+                  >
+                    <option value="normal">Normal</option>
+                    <option value="large">Large</option>
+                    <option value="extra-large">Extra large</option>
+                  </select>
+                </div>
               </div>
               <div className="panel">
                 <span className="eyebrow">HOW YOUR NUMBERS WORK</span><h2>Keep money movements distinct.</h2>
@@ -1181,6 +1236,7 @@ function EntryDialog({
   setError: (value: string) => void;
 }) {
   const [selectedTargetId, setSelectedTargetId] = useState(paymentTarget?.id ?? "");
+  const [paymentStatus, setPaymentStatus] = useState<InitialPaymentChoice>("full");
   const title = kind === "sale" ? "Record a sale" : kind === "expense" ? "Record an expense" : kind === "allocation" ? "Set money aside" : "Record a payment";
   const targets: PaymentTarget[] = [
     ...ledger.sales.filter((sale) => outstandingSaleKobo(sale) > 0),
@@ -1244,8 +1300,26 @@ function EntryDialog({
             <label>Amount (₦)<input name="amount" inputMode="decimal" placeholder="e.g. 5,000" required /></label>
             {kind !== "allocation" && (
               <>
-                <label>{kind === "sale" ? "Received now (optional)" : "Paid now (optional)"}<input name="initialPayment" inputMode="decimal" placeholder="Leave blank if none" /></label>
-                <label>Payment method<select name="method" defaultValue="cash"><PaymentMethodOptions /></select></label>
+                <fieldset className="payment-choice-group">
+                  <legend>{kind === "sale" ? "Did the customer pay?" : "Did you pay for this?"}</legend>
+                  <label className={`payment-choice ${paymentStatus === "full" ? "selected" : ""}`}><input type="radio" name="paymentStatus" value="full" checked={paymentStatus === "full"} onChange={() => { setPaymentStatus("full"); setError(""); }} />Paid in full</label>
+                  <label className={`payment-choice ${paymentStatus === "part" ? "selected" : ""}`}><input type="radio" name="paymentStatus" value="part" checked={paymentStatus === "part"} onChange={() => { setPaymentStatus("part"); setError(""); }} />Paid part</label>
+                  <label className={`payment-choice ${paymentStatus === "unpaid" ? "selected" : ""}`}><input type="radio" name="paymentStatus" value="unpaid" checked={paymentStatus === "unpaid"} onChange={() => { setPaymentStatus("unpaid"); setError(""); }} />{kind === "sale" ? "Not paid yet" : "Not paid yet (I owe)"}</label>
+                </fieldset>
+                {paymentStatus === "part" && (
+                  <>
+                    <label>
+                      {kind === "sale" ? "How much did they pay now? (₦)" : "How much did you pay now? (₦)"}
+                      <input name="initialPayment" inputMode="decimal" placeholder="e.g. 3,000" aria-describedby="initial-payment-hint" />
+                    </label>
+                    <p id="initial-payment-hint" className="form-hint">
+                      {kind === "sale"
+                        ? "The rest will show as money the customer owes you."
+                        : "The rest will show as money you still owe."}
+                    </p>
+                  </>
+                )}
+                {paymentStatus !== "unpaid" && <label>Payment method<select name="method" defaultValue="cash"><PaymentMethodOptions /></select></label>}
               </>
             )}
             {error && <p className="form-error" role="alert">{error}</p>}

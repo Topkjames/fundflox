@@ -7,13 +7,35 @@ import {
   PILOT_LEDGER_STORAGE_KEY,
 } from "../../lib/pilot/storage";
 import { createEmptyLedger } from "../../lib/pilot/ledger";
+import { createEmptyLedgerV2 } from "../../lib/pilot/ledgerV2";
 
 describe("pilot ledger storage classification", () => {
-  it("classifies a missing key as a new, unpersisted ledger", () => {
+  it("classifies a missing key as a new, unpersisted v2 ledger", () => {
     expect(classifyStoredLedger(null)).toMatchObject({
       kind: "new",
-      ledger: createEmptyLedger(),
+      ledger: createEmptyLedgerV2(),
       rawValue: null,
+    });
+  });
+
+  it("classifies valid version-2 JSON as saved", () => {
+    const rawValue = JSON.stringify({
+      ...createEmptyLedgerV2(),
+      sales: [{
+        id: "sale-1",
+        date: "2026-12-10",
+        description: "Design",
+        category: "Design",
+        totalKobo: 100,
+        payments: [],
+        customerName: "Ada",
+        settlement: { kind: "on-credit" },
+      }],
+    });
+    expect(classifyStoredLedger(rawValue)).toMatchObject({
+      kind: "saved",
+      rawValue,
+      ledger: { version: 2, sales: [{ customerName: "Ada" }] },
     });
   });
 
@@ -32,9 +54,9 @@ describe("pilot ledger storage classification", () => {
   });
 
   it("classifies unsupported and missing versions before validation", () => {
-    expect(classifyBackupText('{"version":2}')).toMatchObject({
+    expect(classifyBackupText('{"version":3}')).toMatchObject({
       kind: "unsupported-version",
-      version: 2,
+      version: 3,
     });
     expect(classifyBackupText("{}")).toMatchObject({
       kind: "unsupported-version",

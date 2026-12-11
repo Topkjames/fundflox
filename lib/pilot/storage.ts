@@ -1,4 +1,11 @@
-import { createEmptyLedger, LedgerData, validateLedgerData } from "./ledger";
+import { LedgerData, validateLedgerData } from "./ledger";
+import {
+  createEmptyLedgerV2,
+  LedgerDataV2,
+  validateLedgerDataV2,
+} from "./ledgerV2";
+
+export type PilotLedgerData = LedgerData | LedgerDataV2;
 
 export const PILOT_LEDGER_STORAGE_KEY = "fundflox.pilot.ledger.v1";
 
@@ -23,8 +30,8 @@ export function isPilotLedgerStorageEvent(
 }
 
 export type PilotLedgerReadResult =
-  | { kind: "new"; ledger: LedgerData; rawValue: null }
-  | { kind: "saved"; ledger: LedgerData; rawValue: string; overrideDefaulted: boolean }
+  | { kind: "new"; ledger: LedgerDataV2; rawValue: null }
+  | { kind: "saved"; ledger: PilotLedgerData; rawValue: string; overrideDefaulted: boolean }
   | { kind: "corrupted"; rawValue: string; reason: string }
   | { kind: "compatibility-review"; rawValue: string; paths: readonly string[] }
   | { kind: "unsupported-version"; rawValue: string; version: unknown };
@@ -69,7 +76,7 @@ export class BrowserPilotLedgerStorage implements PilotLedgerStorage {
 
 export function classifyStoredLedger(rawValue: string | null): PilotLedgerReadResult {
   if (rawValue === null) {
-    return { kind: "new", ledger: createEmptyLedger(), rawValue: null };
+    return { kind: "new", ledger: createEmptyLedgerV2(), rawValue: null };
   }
 
   let value: unknown;
@@ -124,7 +131,7 @@ export function encodeRawStorageExport(value: string): RawStorageExport {
 }
 
 function classifyLedgerValue(value: unknown, rawValue: string): PilotLedgerReadResult {
-  if (!isRecord(value) || value.version !== 1) {
+  if (!isRecord(value) || (value.version !== 1 && value.version !== 2)) {
     return {
       kind: "unsupported-version",
       rawValue,
@@ -132,12 +139,20 @@ function classifyLedgerValue(value: unknown, rawValue: string): PilotLedgerReadR
     };
   }
 
-  const paths = findUnknownPaths(value);
+  const paths = value.version === 2 ? findUnknownV2Paths(value) : findUnknownPaths(value);
   if (paths.length > 0) {
     return { kind: "compatibility-review", rawValue, paths };
   }
 
   try {
+    if (value.version === 2) {
+      return {
+        kind: "saved",
+        ledger: validateLedgerDataV2(value),
+        rawValue,
+        overrideDefaulted: false,
+      };
+    }
     return {
       kind: "saved",
       ledger: validateLedgerData(value),
@@ -164,6 +179,47 @@ function findUnknownPaths(value: Record<string, unknown>): string[] {
       if (!isRecord(sale)) return;
       const path = `$.sales[${index}]`;
       collectUnknownKeys(sale, saleKeys, path, paths);
+      collectPaymentPaths(sale.payments, `${path}.payments`, paths);
+    });
+  }
+
+  if (Array.isArray(value.expenses)) {
+    value.expenses.forEach((expense, index) => {
+      if (!isRecord(expense)) return;
+      const path = `$.expenses[${index}]`;
+      collectUnknownKeys(expense, expenseKeys, path, paths);
+      collectPaymentPaths(expense.payments, `${path}.payments`, paths);
+    });
+  }
+
+  if (Array.isArray(value.allocations)) {
+    value.allocations.forEach((allocation, index) => {
+      if (isRecord(allocation)) {
+        collectUnknownKeys(allocation, allocationKeys, `$.allocations[${index}]`, paths);
+      }
+    });
+  }
+
+  return paths;
+}
+
+function findUnknownV2Paths(value: Record<string, unknown>): string[] {
+  const paths: string[] = [];
+  collectUnknownKeys(value, ledgerKeys, "$", paths);
+
+  if (Array.isArray(value.sales)) {
+    value.sales.forEach((sale, index) => {
+      if (!isRecord(sale)) return;
+      const path = `$.sales[${index}]`;
+      collectUnknownKeys(
+        sale,
+        [...saleKeys, "settlement", "customerName", "historicalReviewStatus"],
+        path,
+        paths,
+      );
+      if (isRecord(sale.settlement)) {
+        collectUnknownKeys(sale.settlement, ["kind"], `${path}.settlement`, paths);
+      }
       collectPaymentPaths(sale.payments, `${path}.payments`, paths);
     });
   }

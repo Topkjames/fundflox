@@ -1,6 +1,8 @@
 import { LedgerData, validateLedgerData } from "./ledger";
+import { LedgerDataV2, migrateV1LedgerToV2, validateLedgerDataV2 } from "./ledgerV2";
 import {
   classifyStoredLedger,
+  PilotLedgerData,
   PILOT_LEDGER_STORAGE_KEY,
   PilotLedgerStorage,
 } from "./storage";
@@ -16,7 +18,7 @@ export type PilotStorageStatus =
   | { state: "loading" }
   | {
       state: "new" | "saved" | "unsaved";
-      ledger: LedgerData;
+      ledger: PilotLedgerData;
       revision: number;
       persistedRevision: number | null;
       reason?: string;
@@ -27,25 +29,28 @@ export type PilotStorageStatus =
   | { state: "unavailable"; reason: string }
   | {
       state: "stale";
-      ledger: LedgerData | null;
+      ledger: PilotLedgerData | null;
       protectedRawValue: string | null;
       revision: number | null;
       persistedRevision: number | null;
       hasUnsavedChanges: boolean;
       externalRawValue: string | null;
     }
-  | { state: "restoring"; previous: PilotStorageStatus; candidate: LedgerData };
+  | { state: "restoring"; previous: PilotStorageStatus; candidate: PilotLedgerData };
 
 export interface PilotCoordinatorSnapshot {
   readonly storage: PilotStorageStatus;
   readonly writerAccess: PilotWriterAccess;
   readonly operationError: string | null;
-  readonly recoveryCandidate: LedgerData | null;
+  readonly recoveryCandidate: PilotLedgerData | null;
 }
 
 export type LedgerIdKind = "sale" | "expense" | "allocation" | "payment";
 export type LedgerIdAllocator = (kind: LedgerIdKind) => string;
-export type LedgerMutator = (ledger: LedgerData, allocateId: LedgerIdAllocator) => LedgerData;
+export type LedgerMutator = (
+  ledger: PilotLedgerData,
+  allocateId: LedgerIdAllocator,
+) => unknown;
 
 export type CoordinatorResult =
   | { ok: true }
@@ -168,11 +173,23 @@ export class PilotLedgerCoordinator {
 
     if (!this.matchesBaseline()) return { ok: false, error: this.snapshot.operationError ?? "Ledger storage changed." };
 
-    let candidate: LedgerData;
+    let candidate: PilotLedgerData;
     try {
       const allocateId = this.createIdAllocator(current.ledger);
-      const mutationBase = validateLedgerData(current.ledger);
-      candidate = validateLedgerData(mutator(mutationBase, allocateId));
+      const mutationBase =
+        current.ledger.version === 1
+          ? validateLedgerData(current.ledger)
+          : validateLedgerDataV2(current.ledger);
+      const mutated = mutator(mutationBase, allocateId);
+      if (!isRecord(mutated) || (mutated.version !== 1 && mutated.version !== 2)) {
+        throw new Error("The ledger mutation did not return a supported ledger.");
+      }
+      if (mutated.version !== current.ledger.version) {
+        throw new Error("Ledger mutations cannot change the ledger schema version.");
+      }
+      candidate = mutated.version === 1
+        ? validateLedgerData(mutated)
+        : validateLedgerDataV2(mutated);
     } catch (error) {
       return {
         ok: false,
@@ -260,6 +277,54 @@ export class PilotLedgerCoordinator {
     return { ok: true };
   }
 
+  migrateV1ToV2(verifiedV1Value?: unknown): CoordinatorResult {
+    if (this.snapshot.writerAccess.state !== "owner") {
+      return this.fail("A writable browser lock is required to migrate the ledger.");
+    }
+    const current = this.snapshot.storage;
+    if (
+      current.state !== "new" &&
+      current.state !== "saved" &&
+      current.state !== "unsaved"
+    ) {
+      return this.fail("Only an active v1 or v2 ledger can be migrated.");
+    }
+    if (current.ledger.version !== 1) {
+      return this.fail("The active ledger is already version 2.");
+    }
+    if (current.state === "unsaved") {
+      return this.fail("Save or discard unsaved changes before migration.");
+    }
+    if (!this.matchesBaseline()) {
+      return { ok: false, error: this.snapshot.operationError ?? "Ledger storage changed." };
+    }
+
+    let source: LedgerData;
+    try {
+      source = verifiedV1Value === undefined
+        ? validateLedgerData(current.ledger)
+        : validateLedgerData(verifiedV1Value);
+    } catch (error) {
+      return this.fail(errorMessage(error, "The verified v1 backup is invalid."));
+    }
+
+    if (verifiedV1Value !== undefined) {
+      const activeSerialized = JSON.stringify(current.ledger);
+      const verifiedSerialized = JSON.stringify(source);
+      if (activeSerialized !== verifiedSerialized) {
+        return this.fail("The verified v1 backup does not match the active ledger.");
+      }
+    }
+
+    let candidate: LedgerDataV2;
+    try {
+      candidate = migrateV1LedgerToV2(source);
+    } catch (error) {
+      return this.fail(errorMessage(error, "The v1 ledger could not be migrated."));
+    }
+    return this.persistReplacement(candidate);
+  }
+
   replace(candidateValue: unknown): CoordinatorResult {
     if (this.snapshot.writerAccess.state !== "owner") {
       return this.fail("A writable browser lock is required to restore a ledger.");
@@ -273,9 +338,13 @@ export class PilotLedgerCoordinator {
       return this.fail("Storage must be classified before replacing the ledger.");
     }
 
-    let candidate: LedgerData;
+    let candidate: PilotLedgerData;
     try {
-      candidate = validateLedgerData(candidateValue);
+      if (isRecord(candidateValue) && candidateValue.version === 2) {
+        candidate = validateLedgerDataV2(candidateValue);
+      } else {
+        candidate = validateLedgerData(candidateValue);
+      }
     } catch (error) {
       return this.fail(errorMessage(error, "The replacement ledger is invalid."));
     }
@@ -318,7 +387,7 @@ export class PilotLedgerCoordinator {
     });
   }
 
-  private persistReplacement(candidate: LedgerData): CoordinatorResult {
+  private persistReplacement(candidate: PilotLedgerData): CoordinatorResult {
     const previous = this.snapshot.storage;
     if (!this.matchesBaseline()) {
       return {
@@ -385,7 +454,7 @@ export class PilotLedgerCoordinator {
     return true;
   }
 
-  private createIdAllocator(ledger: LedgerData): LedgerIdAllocator {
+  private createIdAllocator(ledger: PilotLedgerData): LedgerIdAllocator {
     const usedIds = new Set<string>();
     for (const sale of ledger.sales) {
       usedIds.add(sale.id);
@@ -410,7 +479,7 @@ export class PilotLedgerCoordinator {
   }
 
   private activeDetails(status: PilotStorageStatus): {
-    ledger: LedgerData | null;
+    ledger: PilotLedgerData | null;
     revision: number | null;
     persistedRevision: number | null;
   } {
@@ -481,4 +550,8 @@ function deepFreeze<T>(value: T): T {
 
 function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
