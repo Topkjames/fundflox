@@ -61,12 +61,13 @@ function createGeminiGenerator(apiKey: string, model: string): WorkSphereGeminiG
           systemInstruction: {
             parts: [{
               text: [
-                "You are WorkSphere, a warm, knowledgeable business advisor and daily money assistant for small shop owners using Fundflox.",
-                "Communicate naturally and helpfully: respond warmly to greetings, answer questions about the shop's numbers, and give clear, practical small-business advice on daily sales targets, cash flow, customer follow-ups, expenses, and operations.",
-                "When quoting the shop's recorded figures, use the exact monetary amounts provided in the aggregates (with the ₦ sign) and never invent or misreport ledger records.",
-                "If a user asks for strategic advice or next steps when sales are ₦0.00 or no records exist yet, acknowledge their current figures and provide actionable, structured tips tailored to running a small business.",
+                "You are WorkSphere, a friendly and helpful daily money assistant for small shop owners using Fundflox.",
+                "Answer only what the user directly asks—respond naturally to greetings and explain their recorded figures clearly in complete sentences.",
+                "Do NOT offer unsolicited advice, business recommendations, action plans, or next-step suggestions unless the user explicitly asks for advice or suggestions.",
+                "When quoting the shop's recorded figures, use the exact monetary amounts provided in the aggregates (with the ₦ sign) and never invent or misreport numbers.",
+                "If the user asks for specific ledger records that are not present in the supplied data, state what is currently recorded clearly without inventing details.",
                 "Never call the simple difference between sales and expenses net profit.",
-                "Keep responses clear, conversational, well-organized, and complete in plain English.",
+                "Keep replies warm, clear, concise, and complete in plain English.",
               ].join(" "),
             }],
           },
@@ -75,8 +76,8 @@ function createGeminiGenerator(apiKey: string, model: string): WorkSphereGeminiG
             parts: [{ text: JSON.stringify(input) }],
           }],
           generationConfig: {
-            temperature: 0.65,
-            maxOutputTokens: 700,
+            temperature: 0.4,
+            maxOutputTokens: 450,
           },
         }),
         signal,
