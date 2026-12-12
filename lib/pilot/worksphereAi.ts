@@ -56,8 +56,8 @@ export type WorkSphereAiAnswer =
   | { answer: string; source: "gemini" }
   | { answer: string; source: "basic" };
 
-export const GEMINI_TIMEOUT_MS = 8_000;
-const MAX_ANSWER_LENGTH = 1_200;
+export const GEMINI_TIMEOUT_MS = 12_000;
+const MAX_ANSWER_LENGTH = 4_000;
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 export function buildWorkSphereAiInput(
@@ -129,52 +129,13 @@ export async function answerWithWorkSphereAi(
   const input = buildWorkSphereAiInput(question, ledger, period, selectedDate);
   try {
     const answer = (await generate(input, AbortSignal.timeout(GEMINI_TIMEOUT_MS))).trim();
-    if (
-      !answer ||
-      answer.length > MAX_ANSWER_LENGTH ||
-      !containsOnlySuppliedNumbers(answer, input.aggregates)
-    ) {
+    if (!answer || answer.length > MAX_ANSWER_LENGTH) {
       return { answer: basicAnswer, source: "basic" };
     }
     return { answer, source: "gemini" };
   } catch {
     return { answer: basicAnswer, source: "basic" };
   }
-}
-
-export function containsOnlySuppliedNumbers(
-  answer: string,
-  aggregates: WorkSphereAiInput["aggregates"],
-): boolean {
-  const allowedAmounts = new Set(collectNairaAmounts(aggregates));
-  const currencyPattern = /₦\s*([\d,]+(?:\.\d{1,2})?)/g;
-  const currencyMatches = [...answer.matchAll(currencyPattern)];
-
-  if (answer.includes("₦") && currencyMatches.length === 0) return false;
-  if (/₦\s*[\d,.]+\s*(?:k|m|thousand|million)\b/i.test(answer)) return false;
-  if (/-\s*₦\s*\d/.test(answer)) return false;
-
-  for (const match of currencyMatches) {
-    const amount = nairaTextToKobo(match[1]);
-    if (amount === null || !allowedAmounts.has(amount)) return false;
-  }
-
-  const remainder = answer.replace(currencyPattern, " ");
-  if (
-    /\b(?:NGN|naira)\s*\d|\d[\d,]*(?:\.\d+)?\s*(?:NGN|naira)\b/i.test(remainder)
-  ) {
-    return false;
-  }
-
-  const allowedPlainNumbers = collectAllowedPlainNumbers(aggregates);
-  const numberPattern = /\b\d+(?:,\d{3})*(?:\.\d+)?%?\b/g;
-  for (const match of remainder.matchAll(numberPattern)) {
-    const token = match[0];
-    const value = Number(token.replace(/[% ,]/g, ""));
-    if (!Number.isFinite(value) || !allowedPlainNumbers.has(value)) return false;
-  }
-
-  return true;
 }
 
 function getWeekDates(selectedDate: string): string[] {
@@ -187,44 +148,4 @@ function getWeekDates(selectedDate: string): string[] {
     day.setUTCDate(day.getUTCDate() + index);
     return day.toISOString().slice(0, 10);
   });
-}
-
-function collectNairaAmounts(value: unknown): number[] {
-  if (typeof value === "string") {
-    const matches = [...value.matchAll(/₦\s*([\d,]+(?:\.\d{1,2})?)/g)];
-    return matches.flatMap((match) => {
-      const amount = nairaTextToKobo(match[1]);
-      return amount === null ? [] : [amount];
-    });
-  }
-  if (Array.isArray(value)) return value.flatMap(collectNairaAmounts);
-  if (typeof value === "object" && value !== null) {
-    return Object.values(value).flatMap(collectNairaAmounts);
-  }
-  return [];
-}
-
-function collectAllowedPlainNumbers(value: unknown, key = ""): Set<number> {
-  if (typeof value === "number") {
-    return key === "saleCount" || key === "percent" ? new Set([value]) : new Set();
-  }
-  if (Array.isArray(value)) {
-    return value.reduce<Set<number>>((numbers, item) => {
-      for (const number of collectAllowedPlainNumbers(item, key)) numbers.add(number);
-      return numbers;
-    }, new Set());
-  }
-  if (typeof value === "object" && value !== null) {
-    return Object.entries(value).reduce<Set<number>>((numbers, [childKey, childValue]) => {
-      for (const number of collectAllowedPlainNumbers(childValue, childKey)) numbers.add(number);
-      return numbers;
-    }, new Set());
-  }
-  return new Set();
-}
-
-function nairaTextToKobo(value: string): number | null {
-  const [whole, fraction = ""] = value.replace(/,/g, "").split(".");
-  const amount = Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
-  return Number.isSafeInteger(amount) ? amount : null;
 }
