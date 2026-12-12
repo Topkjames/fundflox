@@ -46,8 +46,8 @@ Internal shop pilot. The current web app supports:
 - Daily, monthly, and annual summaries, with a configurable sales goal
 - A Monday–Saturday default schedule and one-off open/closed day overrides
 - Planning set-asides, separate from actual expenses and payments
-- A saved light/dark theme preference
-- WorkSphere, an on-device assistant that answers supported questions from the selected period's saved ledger records
+- A saved display menu with light/dark themes, three font sizes, and accent palettes
+- WorkSphere, with local basic answers and an optional Gemini-powered conversational mode
 - CSV export and JSON backup/restore
 
 Records are stored in your signed-in Supabase account and can be accessed
@@ -69,9 +69,22 @@ upload and can also be exported as a JSON backup.
 When Supabase is not configured, `/app` remains usable in local-device mode.
 Records are saved in browser storage and clearly marked as not cloud-synced.
 
-WorkSphere uses deterministic, local calculations; it is not a connected
-generative AI service. Ledger questions and records are not sent to an external
-AI provider.
+WorkSphere's Basic answers use deterministic local calculations and stay on
+the device. When Gemini mode is enabled, you are signed in, and the device is
+online, WorkSphere sends your question, selected period/date, and a summary of
+aggregates (sales, received payments, expenses, balances, set-asides, goal
+progress, top expense categories, and sale count) to Google's Gemini service.
+It does not send individual ledger records, customer names, or descriptions.
+The first-use notice explains this, and you can turn Gemini mode off in Shop
+setup at any time. Offline requests, provider errors, and ungrounded AI amounts
+fall back to Basic answers.
+
+To enable Gemini mode, set `GEMINI_API_KEY` and `GEMINI_MODEL` in the server's
+environment (for local development, `.env.local`). The API key is server-only
+and must never use a `NEXT_PUBLIC_` prefix. The model identifier is configured
+through `GEMINI_MODEL`; there is no model default in the application.
+WorkSphere limits each signed-in user to 10 requests per minute per running
+server process.
 
 ## Running Locally
 

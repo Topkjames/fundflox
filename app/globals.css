@@ -40,6 +40,91 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+.display-preferences {
+  position: fixed;
+  z-index: 9999;
+  inset-inline-start: 16px;
+  inset-block-end: 16px;
+}
+
+.display-preferences-trigger {
+  display: grid;
+  width: 48px;
+  height: 48px;
+  place-items: center;
+  border: 1px solid rgb(23 35 31 / 14%);
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 10px rgb(23 35 31 / 18%);
+}
+
+.display-preferences-trigger:hover { transform: translateY(-2px); }
+.display-preferences-trigger img { width: 32px; height: 32px; object-fit: contain; }
+.display-preferences-panel {
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-end: calc(100% + 10px);
+  display: grid;
+  width: min(340px, calc(100vw - 32px));
+  gap: 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--white);
+  padding: 16px;
+  color: var(--ink);
+  box-shadow: 0 12px 40px rgb(23 35 31 / 22%);
+}
+
+.display-preferences-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.display-preferences-heading h2 { margin: 3px 0 0; font-size: 1rem; }
+.display-preferences-close { width: 40px; min-height: 40px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-size: 1.4rem; }
+.display-preferences-close:hover { background: var(--canvas); }
+.display-preferences-group { display: grid; gap: 8px; margin: 0; border: 0; padding: 0; }
+.display-preferences-group legend { margin-bottom: 2px; color: var(--muted); font-size: .75rem; font-weight: 700; }
+.display-preferences-choices { display: flex; gap: 7px; }
+.display-preferences-choice {
+  display: flex;
+  min-width: 0;
+  min-height: 42px;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--canvas);
+  color: var(--ink);
+  padding: 5px;
+  font-size: .75rem;
+}
+.display-preferences-choice[aria-pressed="true"] { border-color: var(--green); background: var(--green-soft); color: var(--green-dark); }
+.text-size-sample { font-size: .9rem; font-weight: 700; }
+.accent-swatch { width: 12px; height: 12px; flex: 0 0 auto; border-radius: 50%; background: var(--green); }
+.accent-swatch.ocean { background: #2877c7; }
+.accent-swatch.violet { background: #7956bd; }
+.display-preferences-error { margin: 0; color: #b42318; font-size: .75rem; }
+.display-preferences-reset { min-height: 38px; border: 0; border-radius: 8px; background: transparent; color: var(--green-dark); font-size: .75rem; font-weight: 700; }
+.display-preferences-reset:hover { background: var(--green-soft); }
+.display-preferences-panel button:focus-visible,
+.display-preferences-trigger:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
+
+:root[data-accent="ocean"] {
+  --green: #2877c7;
+  --green-dark: #1d5e9c;
+  --green-soft: #e7f2ff;
+}
+:root[data-accent="violet"] {
+  --green: #7956bd;
+  --green-dark: #604296;
+  --green-soft: #f0eafe;
+}
+:root[data-theme="dark"][data-accent="ocean"] { --green-soft: #20364e; }
+:root[data-theme="dark"][data-accent="violet"] { --green-soft: #332944; }
+
+:root[data-theme="dark"] .display-preferences-panel { border-color: var(--line); }
+:root[data-theme="dark"] .display-preferences-choice { background: var(--canvas); }
+:root[data-theme="dark"] .display-preferences-choice[aria-pressed="true"] { background: var(--green-soft); color: var(--ink); }
+:root[data-theme="dark"] .display-preferences-trigger { border-color: var(--line); background: #fff; }
 button, input, select { font: inherit; }
 button { min-height: 50px; cursor: pointer; }
 label { font-size: 0.941rem; }
@@ -209,6 +294,11 @@ h1, h2, p { margin-top: 0; }
 .text-size-setting { display: grid; gap: 7px; margin-top: 20px; }
 .text-size-setting label { color: #56635b; font-size: 0.941rem; font-weight: 700; }
 .text-size-setting select { width: 100%; border: 1px solid #e1e6e1; border-radius: 7px; background: #fff; padding: 0 11px; color: #26342b; }
+.worksphere-ai-setting { display: grid; gap: 7px; margin-top: 20px; border-top: 1px solid var(--line); padding-top: 16px; }
+.worksphere-ai-setting > label:first-child { color: var(--ink); font-size: 0.941rem; font-weight: 700; }
+.worksphere-ai-toggle { display: flex; align-items: center; gap: 9px; font-size: 0.824rem; }
+.worksphere-ai-toggle input { width: 20px; height: 20px; accent-color: var(--green); }
+.worksphere-ai-setting .field-note { margin: 0; }
 .field-note { display: block; margin: 4px 0 0; color: #929b95; font-size: 0.706rem; font-weight: 400; line-height: 1.5; }
 .weekday-options { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 11px; }
 .weekday-option { position: relative; cursor: pointer; }
@@ -353,12 +443,22 @@ h1, h2, p { margin-top: 0; }
 .worksphere-close { width: 50px; height: 50px; margin-left: auto; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: 1.235rem; }
 .worksphere-close:hover { background: var(--canvas); }
 .worksphere-privacy { margin: 0; border-bottom: 1px solid var(--line); padding: 9px 14px; color: var(--muted); font-size: 0.706rem; line-height: 1.5; }
+.worksphere-ai-notice { display: grid; gap: 9px; border-bottom: 1px solid var(--line); background: var(--green-soft); padding: 11px 14px; }
+.worksphere-ai-notice p { margin: 0; color: var(--ink); font-size: 0.765rem; line-height: 1.5; }
+.worksphere-ai-notice > div { display: flex; flex-wrap: wrap; gap: 7px; }
+.worksphere-ai-notice .button { min-height: 42px; font-size: 0.765rem; }
 .worksphere-messages { display: flex; min-height: 140px; flex: 1; flex-direction: column; gap: 9px; overflow-y: auto; padding: 14px; }
+.worksphere-message-group { display: flex; max-width: 90%; flex-direction: column; gap: 4px; }
+.worksphere-message-group.assistant { align-self: flex-start; }
+.worksphere-message-group.user { align-self: flex-end; }
 .worksphere-message { max-width: 90%; margin: 0; border-radius: 11px; background: var(--canvas); padding: 10px 12px; color: var(--ink); font-size: 0.706rem; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
 .worksphere-message.user { align-self: flex-end; background: var(--green-soft); color: var(--green-dark); }
+.worksphere-basic-label { padding-left: 3px; color: var(--muted); font-size: 0.706rem; }
+.worksphere-thinking { margin: 0; color: var(--muted); font-size: 0.765rem; }
 .worksphere-prompts { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 14px 10px; }
 .worksphere-prompts button { border: 1px solid var(--line); border-radius: 14px; background: var(--white); padding: 6px 9px; color: var(--muted); font-size: 0.706rem; }
 .worksphere-prompts button:hover { border-color: var(--green); color: var(--green-dark); }
+.worksphere-prompts button:disabled { cursor: not-allowed; opacity: 0.55; }
 .worksphere-form { display: flex; gap: 8px; border-top: 1px solid var(--line); padding: 11px; }
 .worksphere-form input { min-width: 0; flex: 1; border: 1px solid var(--line); border-radius: 8px; background: var(--canvas); padding: 0 10px; color: var(--ink); font-size: 0.706rem; }
 .worksphere-form .button { min-height: 50px; }
@@ -391,6 +491,7 @@ h1, h2, p { margin-top: 0; }
 :root[data-theme="dark"] .period-picker select,
 :root[data-theme="dark"] .settings-form input:not([type=checkbox]),
 :root[data-theme="dark"] .text-size-setting select,
+:root[data-theme="dark"] .worksphere-ai-notice,
 :root[data-theme="dark"] .entry-modal input,
 :root[data-theme="dark"] .entry-modal select,
 :root[data-theme="dark"] .worksphere-prompts button { background: var(--white); color: var(--ink); }
@@ -412,6 +513,7 @@ h1, h2, p { margin-top: 0; }
 :root[data-theme="dark"] .entry-modal label,
 :root[data-theme="dark"] .settings-form legend,
 :root[data-theme="dark"] .text-size-setting label,
+:root[data-theme="dark"] .worksphere-ai-setting > label:first-child,
 :root[data-theme="dark"] .records-tools strong,
 :root[data-theme="dark"] .empty-state strong,
 :root[data-theme="dark"] .load-card h1 { color: var(--ink); }
@@ -436,4 +538,6 @@ h1, h2, p { margin-top: 0; }
   .worksphere-widget { right: 12px; bottom: 12px; }
   .worksphere-panel { max-height: min(590px, calc(100vh - 86px)); }
   .theme-toggle { width: 50px; height: 50px; }
+  .display-preferences { inset-inline-start: 12px; inset-block-end: 12px; }
+  .display-preferences-panel { width: min(340px, calc(100vw - 24px)); }
 }

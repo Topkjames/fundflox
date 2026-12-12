@@ -33,7 +33,17 @@ import { PilotLedgerCoordinator, PilotStorageStatus } from "../lib/pilot/ledgerC
 import { CloudLedgerStorage } from "../lib/pilot/cloudLedgerStorage";
 import { createSupabaseBrowserClient } from "../lib/supabase/browser";
 import { createSupabaseLedgerStore, LedgerStore } from "../lib/pilot/ledgerStore";
-import { THEME_STORAGE_KEY } from "../lib/pilot/themePreference";
+import {
+  DISPLAY_PREFERENCES_EVENT,
+  isAccentTheme,
+  isDisplayPreferences,
+  isTextSize,
+  isTheme,
+  THEME_STORAGE_KEY,
+  type AccentTheme,
+  type Theme,
+  type TextSize,
+} from "../lib/pilot/themePreference";
 import {
   classifyBackupText,
   encodeRawStorageExport,
@@ -42,15 +52,20 @@ import {
   PilotLedgerData,
 } from "../lib/pilot/storage";
 
-type Theme = "light" | "dark";
-type TextSize = "normal" | "large" | "extra-large";
+type WorkSphereMessage = {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  source?: "gemini" | "basic";
+};
 
-function isTheme(value: unknown): value is Theme {
-  return value === "light" || value === "dark";
-}
-
-function isTextSize(value: unknown): value is TextSize {
-  return value === "normal" || value === "large" || value === "extra-large";
+function isWorkSphereReply(
+  value: unknown,
+): value is { answer: string; source: "gemini" | "basic" } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const reply = value as Record<string, unknown>;
+  return typeof reply.answer === "string" &&
+    (reply.source === "gemini" || reply.source === "basic");
 }
 const WEEKDAYS = [
   { value: 1, label: "Mon" },
@@ -408,8 +423,11 @@ export default function LedgerApp({
     storage.getSnapshot,
     storage.getSnapshot,
   );
-  const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [theme, setTheme] = useState<Theme>("light");
   const [textSize, setTextSize] = useState<TextSize>("normal");
+  const [accent, setAccent] = useState<AccentTheme>("fundflox");
+  const [workSphereAiEnabled, setWorkSphereAiEnabled] = useState(true);
+  const [workSpherePrivacyNoticeSeen, setWorkSpherePrivacyNoticeSeen] = useState(false);
   const [themeReady, setThemeReady] = useState(false);
   const [themeWarning, setThemeWarning] = useState("");
   const [page, setPage] = useState<"overview" | "activity" | "plan">("overview");
@@ -459,6 +477,13 @@ export default function LedgerApp({
             const preference = parsed as Record<string, unknown>;
             if (isTheme(preference.theme)) setTheme(preference.theme);
             if (isTextSize(preference.textSize)) setTextSize(preference.textSize);
+            if (isAccentTheme(preference.accent)) setAccent(preference.accent);
+            if (typeof preference.workSphereAiEnabled === "boolean") {
+              setWorkSphereAiEnabled(preference.workSphereAiEnabled);
+            }
+            if (preference.workSpherePrivacyNoticeSeen === true) {
+              setWorkSpherePrivacyNoticeSeen(true);
+            }
           }
         }
       } catch (error) {
@@ -476,16 +501,38 @@ export default function LedgerApp({
   }, []);
 
   useEffect(() => {
+    const syncDisplayPreferences = (event: Event) => {
+      const detail = (event as CustomEvent<unknown>).detail;
+      if (!isDisplayPreferences(detail)) return;
+      setTheme(detail.theme);
+      setTextSize(detail.textSize);
+      setAccent(detail.accent);
+    };
+    window.addEventListener(DISPLAY_PREFERENCES_EVENT, syncDisplayPreferences);
+    return () => window.removeEventListener(DISPLAY_PREFERENCES_EVENT, syncDisplayPreferences);
+  }, []);
+
+  useEffect(() => {
     if (!themeReady) return;
     document.documentElement.dataset.theme = theme;
     document.documentElement.dataset.textSize = textSize;
+    document.documentElement.dataset.accent = accent;
     try {
-      window.localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify({ theme, textSize }));
+      window.localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify({
+        theme,
+        textSize,
+        accent,
+        workSphereAiEnabled,
+        workSpherePrivacyNoticeSeen,
+      }));
+      window.dispatchEvent(new CustomEvent(DISPLAY_PREFERENCES_EVENT, {
+        detail: { theme, textSize, accent },
+      }));
     } catch (error) {
       const message = error instanceof Error ? error.message : "The theme preference could not be saved.";
       window.queueMicrotask(() => setThemeWarning(message));
     }
-  }, [theme, textSize, themeReady]);
+  }, [theme, textSize, accent, workSphereAiEnabled, workSpherePrivacyNoticeSeen, themeReady]);
 
   const updatePendingUpload = (upload: PendingUpload | null) => {
     pendingUploadRef.current = upload;
@@ -1134,6 +1181,24 @@ export default function LedgerApp({
                     <option value="extra-large">Extra large</option>
                   </select>
                 </div>
+                <div className="worksphere-ai-setting">
+                  <label htmlFor="worksphere-ai-enabled">WorkSphere AI</label>
+                  <label className="worksphere-ai-toggle">
+                    <input
+                      id="worksphere-ai-enabled"
+                      type="checkbox"
+                      checked={workSphereAiEnabled}
+                      disabled={userId === "device"}
+                      onChange={(event) => setWorkSphereAiEnabled(event.target.checked)}
+                    />
+                    Use Gemini for conversational answers
+                  </label>
+                  <p className="field-note">
+                    {userId === "device"
+                      ? "AI answers require a signed-in account. Basic answers stay on this device."
+                      : "Gemini receives summary totals only. Turn this off to keep answers on this device."}
+                  </p>
+                </div>
               </div>
               <div className="panel">
                 <span className="eyebrow">HOW YOUR NUMBERS WORK</span><h2>Keep money movements distinct.</h2>
@@ -1255,7 +1320,16 @@ export default function LedgerApp({
           <footer className="app-footer"><span>FundFlox Shop Pilot</span><span>Account sync · Keep regular backups</span></footer>
         </div>
       </section>
-      <WorkSphereWidget ledger={ledger} period={period} selectedDate={selectedDate} />
+      <WorkSphereWidget
+        ledger={ledger}
+        period={period}
+        selectedDate={selectedDate}
+        aiEnabled={workSphereAiEnabled}
+        aiAvailable={userId !== "device"}
+        privacyNoticeSeen={workSpherePrivacyNoticeSeen}
+        onAcknowledgePrivacyNotice={() => setWorkSpherePrivacyNoticeSeen(true)}
+        onKeepBasicAnswers={() => setWorkSphereAiEnabled(false)}
+      />
     </main>
   );
 }
@@ -1264,35 +1338,72 @@ function WorkSphereWidget({
   ledger,
   period,
   selectedDate,
+  aiEnabled,
+  aiAvailable,
+  privacyNoticeSeen,
+  onAcknowledgePrivacyNotice,
+  onKeepBasicAnswers,
 }: {
   ledger: PilotLedgerData;
   period: LedgerPeriod;
   selectedDate: string;
+  aiEnabled: boolean;
+  aiAvailable: boolean;
+  privacyNoticeSeen: boolean;
+  onAcknowledgePrivacyNotice: () => void;
+  onKeepBasicAnswers: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [question, setQuestion] = useState("");
-  const [messages, setMessages] = useState<{ id: string; role: "user" | "assistant"; text: string }[]>([
+  const [messages, setMessages] = useState<WorkSphereMessage[]>([
     {
       id: "welcome",
       role: "assistant",
-      text: "Hi, I’m WorkSphere. I can answer questions using the records saved in this browser. What would you like to know?",
+      text: "Hi, I’m WorkSphere. I can explain your saved totals and help you explore your money plan. What would you like to know?",
     },
   ]);
+  const [thinking, setThinking] = useState(false);
   const endOfMessages = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (open) endOfMessages.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages, open]);
 
-  const ask = (text: string) => {
+  const awaitingPrivacyNotice = aiEnabled && aiAvailable && !privacyNoticeSeen;
+  const ask = async (text: string) => {
     const trimmed = text.trim();
-    if (!trimmed) return;
-    setMessages((current) => [
-      ...current,
-      { id: newId(), role: "user", text: trimmed },
-      { id: newId(), role: "assistant", text: answerWorkSphere(trimmed, ledger, period, selectedDate) },
-    ]);
+    if (!trimmed || thinking || awaitingPrivacyNotice) return;
+    setMessages((current) => [...current, { id: newId(), role: "user", text: trimmed }]);
     setQuestion("");
+    setThinking(true);
+
+    let reply: { answer: string; source: "gemini" | "basic" } = {
+      answer: answerWorkSphere(trimmed, ledger, period, selectedDate),
+      source: "basic",
+    };
+    if (aiEnabled && aiAvailable && privacyNoticeSeen && navigator.onLine) {
+      try {
+        const response = await fetch("/api/worksphere", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ question: trimmed, period, selectedDate }),
+        });
+        if (response.ok) {
+          const value: unknown = await response.json();
+          if (isWorkSphereReply(value)) reply = value;
+        }
+      } catch {
+        // Network failures intentionally fall back to the local answer.
+      }
+    }
+
+    setMessages((current) => [...current, {
+      id: newId(),
+      role: "assistant",
+      text: reply.answer,
+      source: reply.source,
+    }]);
+    setThinking(false);
   };
 
   return (
@@ -1301,22 +1412,39 @@ function WorkSphereWidget({
         <section className="worksphere-panel" role="dialog" aria-modal="false" aria-labelledby="worksphere-title">
           <header className="worksphere-header">
             <span className="worksphere-avatar" aria-hidden="true">W</span>
-            <div><strong id="worksphere-title">WorkSphere</strong><small>On-device ledger assistant</small></div>
+            <div><strong id="worksphere-title">WorkSphere</strong><small>{aiEnabled && aiAvailable ? "Gemini + basic answers" : "Basic answers"}</small></div>
             <button type="button" className="worksphere-close" aria-label="Close WorkSphere" onClick={() => setOpen(false)}>×</button>
           </header>
-          <p className="worksphere-privacy">Answers use saved records for the selected {period}. Nothing is sent to an AI service.</p>
+          <p className="worksphere-privacy">
+            {aiEnabled && aiAvailable
+              ? `Your question and summary totals for the selected ${period} go to Gemini. Individual records are not sent.`
+              : "Basic answers use saved ledger figures on this device. Nothing is sent to an AI service."}
+          </p>
+          {awaitingPrivacyNotice && (
+            <div className="worksphere-ai-notice" role="note">
+              <p>WorkSphere AI sends your question and a summary of your totals (not individual records) to Google&apos;s Gemini service to answer.</p>
+              <div>
+                <button className="button button-primary" type="button" onClick={onAcknowledgePrivacyNotice}>Continue with AI</button>
+                <button className="button button-light" type="button" onClick={onKeepBasicAnswers}>Use basic answers</button>
+              </div>
+            </div>
+          )}
           <div className="worksphere-messages" role="log" aria-live="polite">
             {messages.map((message) => (
-              <p key={message.id} className={`worksphere-message ${message.role}`}>{message.text}</p>
+              <div key={message.id} className={`worksphere-message-group ${message.role}`}>
+                {message.source === "basic" && <span className="worksphere-basic-label">Basic answers</span>}
+                <p className={`worksphere-message ${message.role}`}>{message.text}</p>
+              </div>
             ))}
+            {thinking && <p className="worksphere-thinking" role="status">Thinking…</p>}
             <div ref={endOfMessages} />
           </div>
           <div className="worksphere-prompts" aria-label="Suggested questions">
             {["How much did I sell?", "What do customers owe?", "How much did I spend?"].map((prompt) => (
-              <button type="button" key={prompt} onClick={() => ask(prompt)}>{prompt}</button>
+              <button type="button" key={prompt} disabled={thinking || awaitingPrivacyNotice} onClick={() => void ask(prompt)}>{prompt}</button>
             ))}
           </div>
-          <form className="worksphere-form" onSubmit={(event) => { event.preventDefault(); ask(question); }}>
+          <form className="worksphere-form" onSubmit={(event) => { event.preventDefault(); void ask(question); }}>
             <label className="visually-hidden" htmlFor="worksphere-question">Ask WorkSphere about your ledger</label>
             <input
               id="worksphere-question"
@@ -1324,8 +1452,9 @@ function WorkSphereWidget({
               onChange={(event) => setQuestion(event.target.value)}
               placeholder="Ask about your records…"
               autoComplete="off"
+              disabled={thinking || awaitingPrivacyNotice}
             />
-            <button className="button button-primary" type="submit" disabled={!question.trim()}>Ask</button>
+            <button className="button button-primary" type="submit" disabled={!question.trim() || thinking || awaitingPrivacyNotice}>Ask</button>
           </form>
         </section>
       )}
