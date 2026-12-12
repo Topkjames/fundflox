@@ -8,12 +8,12 @@ import { WorkSphereGeminiGenerator } from "../../../lib/pilot/worksphereAi";
 import { createSupabaseServerClient } from "../../../lib/supabase/server";
 
 const rateLimiter = new WorkSphereUserRateLimiter();
+const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 
 export async function POST(request: Request) {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
-  const model = process.env.GEMINI_MODEL?.trim();
-  const generate =
-    apiKey && model ? createGeminiGenerator(apiKey, model) : null;
+  const model = process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
+  const generate = apiKey ? createGeminiGenerator(apiKey, model) : null;
   let supabase: Awaited<ReturnType<typeof createSupabaseServerClient>> | null = null;
 
   const handler = createWorkSpherePostHandler(
@@ -84,7 +84,11 @@ function createGeminiGenerator(apiKey: string, model: string): WorkSphereGeminiG
         signal,
       },
     );
-    if (!response.ok) throw new Error("Gemini did not return an answer.");
+    if (!response.ok) {
+      const errorBody = await response.text().catch(() => "");
+      console.error(`Gemini API error (${response.status}):`, errorBody);
+      throw new Error("Gemini did not return an answer.");
+    }
 
     const payload: unknown = await response.json();
     const text = extractGeminiText(payload);
