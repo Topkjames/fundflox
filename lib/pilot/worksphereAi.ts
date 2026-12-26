@@ -129,13 +129,32 @@ export async function answerWithWorkSphereAi(
   const input = buildWorkSphereAiInput(question, ledger, period, selectedDate);
   try {
     const answer = (await generate(input, AbortSignal.timeout(GEMINI_TIMEOUT_MS))).trim();
-    if (!answer || answer.length > MAX_ANSWER_LENGTH) {
+    if (!answer || answer.length > MAX_ANSWER_LENGTH || hasUnsuppliedAmount(answer, input)) {
       return { answer: basicAnswer, source: "basic" };
     }
     return { answer, source: "gemini" };
   } catch {
     return { answer: basicAnswer, source: "basic" };
   }
+}
+
+// A naira amount written as "₦1,000", "NGN 1,000" or "1,000 naira", optionally with k/m/thousand/million.
+const NAIRA_AMOUNT =
+  /(?:₦|\bNGN)\s*-?\s*(\d[\d,]*(?:\.\d+)?)(?:\s*(k|m|thousand|million)\b)?|(\d[\d,]*(?:\.\d+)?)(?:\s*(k|m|thousand|million))?\s*naira\b/gi;
+
+function extractAmountsInKobo(text: string): number[] {
+  return Array.from(text.matchAll(NAIRA_AMOUNT), (match) => {
+    const value = Number((match[1] ?? match[3]).replace(/,/g, ""));
+    const unit = (match[2] ?? match[4])?.toLowerCase();
+    const multiplier = unit === "k" || unit === "thousand" ? 1_000 : unit ? 1_000_000 : 1;
+    return Math.round(value * multiplier * 100);
+  });
+}
+
+// Only figures calculated by the app (the aggregates) count as supplied, never the user's question.
+function hasUnsuppliedAmount(answer: string, input: WorkSphereAiInput): boolean {
+  const supplied = new Set(extractAmountsInKobo(JSON.stringify(input.aggregates)));
+  return extractAmountsInKobo(answer).some((amount) => !supplied.has(amount));
 }
 
 function getWeekDates(selectedDate: string): string[] {
