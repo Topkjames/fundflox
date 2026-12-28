@@ -2,7 +2,15 @@
 "use client";
 
 import Image from "next/image";
+import DeleteRecords from "./_components/DeleteRecords";
+import VoiceRecordButton, { VOICE_NOTES_EVENT } from "./_components/VoiceRecordButton";
+import TypedText from "./_components/TypedText";
+import CreditListPanel from "./_components/CreditListPanel";
+import SalesWorkspace from "./_components/SalesWorkspace";
+import TargetsWorkspace from "./_components/TargetsWorkspace";
+import VoiceNotesPanel, { readWaitingVoiceNotesCount } from "./_components/VoiceNotesPanel";
 import {
+  useCallback,
   ChangeEvent,
   FormEvent,
   useEffect,
@@ -430,7 +438,15 @@ export default function LedgerApp({
   const [workSpherePrivacyNoticeSeen, setWorkSpherePrivacyNoticeSeen] = useState(false);
   const [themeReady, setThemeReady] = useState(false);
   const [themeWarning, setThemeWarning] = useState("");
-  const [page, setPage] = useState<"overview" | "activity" | "plan">("overview");
+  const [page, setPage] = useState<"overview" | "targets" | "sales" | "credits" | "voice" | "activity" | "plan">("overview");
+  const [waitingVoiceNotesCount, setWaitingVoiceNotesCount] = useState(() => readWaitingVoiceNotesCount(userId));
+  useEffect(() => {
+    const recount = () => setWaitingVoiceNotesCount(readWaitingVoiceNotesCount(userId));
+    window.addEventListener(VOICE_NOTES_EVENT, recount);
+    return () => window.removeEventListener(VOICE_NOTES_EVENT, recount);
+  }, [userId]);
+  const [onboardingDismissed, setOnboardingDismissed] = useState(false);
+  const [notePrefillDate, setNotePrefillDate] = useState<string | null>(null);
   const [period, setPeriod] = useState<LedgerPeriod>("day");
   const [selectedDate, setSelectedDate] = useState("1970-01-01");
   const [entryKind, setEntryKind] = useState<EntryKind | null>(null);
@@ -967,6 +983,70 @@ export default function LedgerApp({
     restorePendingUpload(selected, coordinator, updatePendingUpload, setNotice);
   };
 
+  const confirmFullPayment = (sale: LedgerSale): string | null => {
+    const outstanding = outstandingSaleKobo(sale);
+    if (outstanding <= 0) return null;
+    let createdPaymentId: string | null = null;
+    const result = coordinator.commit((current, allocateId) => {
+      const target = current.sales.find((item) => item.id === sale.id);
+      if (!target) throw new Error("Sale not found.");
+      const paymentId = allocateId("payment");
+      createdPaymentId = paymentId;
+      return {
+        ...current,
+        sales: current.sales.map((item) =>
+          item.id === sale.id
+            ? {
+                ...item,
+                payments: [
+                  ...item.payments,
+                  { id: paymentId, date: selectedDate, amountKobo: outstanding, method: "cash" },
+                ],
+              }
+            : item,
+        ),
+      };
+    });
+    if (!result.ok) {
+      setNotice(result.error);
+      return null;
+    }
+    setNotice(`Confirmed full payment for ${sale.description}.`);
+    return createdPaymentId;
+  };
+
+  const undoLastPayment = (saleId: string, paymentId: string) => {
+    const result = coordinator.commit((current) => ({
+      ...current,
+      sales: current.sales.map((item) =>
+        item.id === saleId
+          ? { ...item, payments: item.payments.filter((p) => p.id !== paymentId) }
+          : item,
+      ),
+    }));
+    if (result.ok) setNotice("Payment confirmation undone.");
+  };
+
+  const saveOnboarding = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const businessName = String(form.get("businessName") || "").trim();
+    const goal = readAmount(form.get("dailyGoal")) ?? 0;
+    const operatingWeekdays = WEEKDAYS.filter((day) => form.get(`weekday-${day.value}`) === "on").map(
+      (day) => day.value,
+    );
+    const result = coordinator.commit((current) => ({
+      ...current,
+      businessName: businessName || "My Business",
+      dailySalesGoalKobo: goal,
+      operatingWeekdays,
+    }));
+    if (result.ok) {
+      setOnboardingDismissed(true);
+      setNotice("Business profile saved. Welcome to Fundflox!");
+    }
+  };
+
   const selectBackup = (event: ChangeEvent<HTMLInputElement>) => {
     selectPendingBackup(event, pendingUploadRef, updatePendingUpload, setNotice, coordinator);
   };
@@ -997,7 +1077,7 @@ export default function LedgerApp({
         <a className="brand" href="#" onClick={(event) => { event.preventDefault(); setPage("overview"); }}>
           <Image
             className="brand-logo h-8 w-auto object-contain max-w-full"
-            src={theme === "dark" ? "/fundflox-logo-dark.png" : "/fundflox-logo-light.png"}
+            src="/fundflox-logo-dark.png"
             alt="Fundflox"
             width={3774}
             height={1043}
@@ -1007,6 +1087,12 @@ export default function LedgerApp({
         <div className="sidebar-label">WORKSPACE</div>
         <nav className="side-nav" aria-label="Main navigation">
           <NavButton active={page === "overview"} onClick={() => setPage("overview")} icon="▦">Overview</NavButton>
+          <NavButton active={page === "targets"} onClick={() => setPage("targets")} icon="%">Targets &amp; Split</NavButton>
+          <NavButton active={page === "sales"} onClick={() => setPage("sales")} icon="⊞">Sales &amp; Catalogue</NavButton>
+          <NavButton active={page === "credits"} onClick={() => setPage("credits")} icon="◷">Credit List</NavButton>
+          <NavButton active={page === "voice"} onClick={() => setPage("voice")} icon="●">
+            Voice Notes{waitingVoiceNotesCount > 0 ? ` (${waitingVoiceNotesCount})` : ""}
+          </NavButton>
           <NavButton active={page === "activity"} onClick={() => setPage("activity")} icon="↕">Activity</NavButton>
           <NavButton active={page === "plan"} onClick={() => setPage("plan")} icon="◎">Shop plan</NavButton>
         </nav>
@@ -1022,7 +1108,7 @@ export default function LedgerApp({
       <section className="main-area">
         <header className="topbar">
           <div className="mobile-brand">
-            <Image className="brand-logo" src="/fundflox-logo.png" alt="Fundflox" width={3774} height={1043} />
+            <Image className="brand-logo" src={theme === "dark" ? "/fundflox-logo-dark.png" : "/fundflox-logo-light.png"} alt="Fundflox" width={3774} height={1043} />
           </div>
           <div className="shop-heading"><span className="eyebrow">YOUR BUSINESS</span><strong>{ledger.businessName || "My shop"}</strong></div>
           <div className="top-actions">
@@ -1045,15 +1131,33 @@ export default function LedgerApp({
         </header>
         <nav className="mobile-nav" aria-label="Main navigation">
           <NavButton active={page === "overview"} onClick={() => setPage("overview")} icon="▦">Overview</NavButton>
+          <NavButton active={page === "targets"} onClick={() => setPage("targets")} icon="%">Targets</NavButton>
+          <NavButton active={page === "sales"} onClick={() => setPage("sales")} icon="⊞">Sales</NavButton>
+          <NavButton active={page === "credits"} onClick={() => setPage("credits")} icon="◷">Credit</NavButton>
+          <NavButton active={page === "voice"} onClick={() => setPage("voice")} icon="●">Voice{waitingVoiceNotesCount > 0 ? ` (${waitingVoiceNotesCount})` : ""}</NavButton>
           <NavButton active={page === "activity"} onClick={() => setPage("activity")} icon="↕">Activity</NavButton>
-          <NavButton active={page === "plan"} onClick={() => setPage("plan")} icon="◎">Shop plan</NavButton>
+          <NavButton active={page === "plan"} onClick={() => setPage("plan")} icon="◎">Plan</NavButton>
         </nav>
 
         <div className="content">
           <div className="welcome-row">
             <div>
               <p className="eyebrow">SHOP MONEY, MADE CLEAR</p>
-              <h1>{page === "overview" ? "Good business starts with knowing your numbers." : page === "activity" ? "Your business activity" : "Plan around your shop."}</h1>
+              <h1>
+                {page === "overview"
+                  ? "Good business starts with knowing your numbers."
+                  : page === "targets"
+                    ? "Daily targets & fund split."
+                    : page === "sales"
+                      ? "Catalogue, discounts & sales orders."
+                      : page === "credits"
+                        ? "Customer credit list."
+                        : page === "voice"
+                          ? "Voice notes for busy moments."
+                          : page === "activity"
+                            ? "Your business activity"
+                            : "Plan around your shop."}
+              </h1>
               <p className="intro">A simple daily money log for your shop. Record what you sell, collect, spend, and set aside.</p>
             </div>
             <div className="period-picker">
@@ -1076,39 +1180,41 @@ export default function LedgerApp({
             </div>
           </div>
 
+          {/* Always visible: this explains why editing may be blocked. */}
+          <div className={`notice ${cloudSync.state === "conflict" || cloudSync.state === "error" ? "notice-warning" : ""}`} role="status">
+            <span>{syncStatusText()}</span>
+            {cloudSync.state === "import-required" && (
+              <button className="button button-primary" disabled={!ledger} onClick={() => void uploadDeviceRecords()}>
+                Upload this device’s records to your account
+              </button>
+            )}
+            {(cloudSync.state === "offline" || cloudSync.state === "error") && (
+              <button className="button button-light" onClick={() => void storage.syncPending()}>Retry sync</button>
+            )}
+            {cloudSync.state === "conflict" && (
+              <>
+                <button className="button button-light" onClick={exportBackup}>Download device copy</button>
+                <button className="button button-light" onClick={() => window.location.reload()}>Reload</button>
+              </>
+            )}
+            {cloudSync.state === "synced" && storage.hasConflictCopy() && (
+              <button className="button button-light" onClick={() => {
+                const rawCopy = storage.getConflictCopy();
+                if (!rawCopy) return;
+                downloadFile(
+                  new Blob([rawCopy], { type: "application/json" }),
+                  `fundflox-unsynced-device-copy-${todayKey()}.json`,
+                );
+              }}>Download retained device copy</button>
+            )}
+          </div>
+
           {storageNotice && (
             <div className="notice notice-warning" role="status">
               <span>{storageNotice}</span>
               {storageStatus.state === "unsaved" && (
                 <button className="button button-light" onClick={retryLatest}>Retry save</button>
               )}
-              <div className={`notice ${cloudSync.state === "conflict" || cloudSync.state === "error" ? "notice-warning" : ""}`} role="status">
-                <span>{syncStatusText()}</span>
-                {cloudSync.state === "import-required" && (
-                  <button className="button button-primary" disabled={!ledger} onClick={() => void uploadDeviceRecords()}>
-                    Upload this device’s records to your account
-                  </button>
-                )}
-                {(cloudSync.state === "offline" || cloudSync.state === "error") && (
-                  <button className="button button-light" onClick={() => void storage.syncPending()}>Retry sync</button>
-                )}
-                {cloudSync.state === "conflict" && (
-                  <>
-                    <button className="button button-light" onClick={exportBackup}>Download device copy</button>
-                    <button className="button button-light" onClick={() => window.location.reload()}>Reload</button>
-                  </>
-                )}
-                {cloudSync.state === "synced" && storage.hasConflictCopy() && (
-                  <button className="button button-light" onClick={() => {
-                    const rawCopy = storage.getConflictCopy();
-                    if (!rawCopy) return;
-                    downloadFile(
-                      new Blob([rawCopy], { type: "application/json" }),
-                      `fundflox-unsynced-device-copy-${todayKey()}.json`,
-                    );
-                  }}>Download retained device copy</button>
-                )}
-              </div>
               {snapshot.recoveryCandidate && canReplace && (
                 <button className="button button-light" onClick={retryReplacement}>Retry restore</button>
               )}
@@ -1148,7 +1254,41 @@ export default function LedgerApp({
             </div>
           )}
 
-          {page === "plan" ? (
+          {page === "targets" ? (
+            <TargetsWorkspace
+              userId={userId}
+              selectedDate={selectedDate}
+              dailyExpectedKobo={ledger.dailySalesGoalKobo}
+              sales={ledger.sales}
+              waitingVoiceNotesCount={waitingVoiceNotesCount}
+              onGoToVoiceNotes={() => setPage("voice")}
+            />
+          ) : page === "credits" ? (
+            <CreditListPanel
+              userId={userId}
+              selectedDate={selectedDate}
+              sales={ledger.sales}
+              canWrite={canWrite}
+              onConfirmFullPayment={confirmFullPayment}
+              onUndoLastPayment={undoLastPayment}
+              onOpenPartPayment={(saleId) => {
+                const sale = ledger.sales.find((item) => item.id === saleId);
+                if (sale) setPaymentTarget(sale);
+                openEntry("payment");
+              }}
+            />
+          ) : page === "voice" ? (
+            <VoiceNotesPanel
+              userId={userId}
+              onWaitingCountChange={setWaitingVoiceNotesCount}
+              onEnterSaleFromNote={(date) => {
+                setNotePrefillDate(date);
+                openEntry("sale");
+              }}
+            />
+          ) : page === "sales" ? (
+            <SalesWorkspace localMode={localMode} userId={userId} />
+          ) : page === "plan" ? (
             <section className="plan-layout">
               <div className="panel settings-panel">
                 <div className="panel-heading"><div><span className="eyebrow">YOUR BASELINE</span><h2>Shop setup</h2></div><span className="icon-tile">⚙</span></div>
@@ -1156,7 +1296,7 @@ export default function LedgerApp({
                 <form key={`${ledger.businessName}-${ledger.dailySalesGoalKobo}-${ledger.operatingWeekdays.join(",")}`} className="settings-form" onSubmit={updateSettings}>
                   <fieldset disabled={!canWrite}>
                     <label>Business or shop name<input name="businessName" placeholder="e.g. James Digital Centre" defaultValue={ledger.businessName} /></label>
-                    <label>Daily sales goal <span className="field-note">Sales target, not guaranteed profit</span><MoneyInput name="dailyGoal" defaultValue={ledger.dailySalesGoalKobo} /></label>
+                    <label>Daily sales goal <span className="field-note">Consider using 50%–60% of what is a normal daily income for your business, so that bad days will be rare.</span><MoneyInput name="dailyGoal" defaultValue={ledger.dailySalesGoalKobo} /></label>
                     <fieldset>
                       <legend>Usual operating days</legend>
                       <p className="field-note">Sunday is off by default. Change your usual schedule here.</p>
@@ -1176,8 +1316,9 @@ export default function LedgerApp({
                       if (isTextSize(event.target.value)) setTextSize(event.target.value);
                     }}
                   >
-                    <option value="normal">Normal</option>
-                    <option value="large">Large</option>
+                    <option value="small">Small — for young people mostly students</option>
+                    <option value="normal">Normal — comfortable everyday reading</option>
+                    <option value="large">Large — easier reading from the screen</option>
                     <option value="extra-large">Extra large</option>
                   </select>
                 </div>
@@ -1209,6 +1350,7 @@ export default function LedgerApp({
                   <Principle color="purple" title="Set-asides are planning">An amount allocated for rent or fuel is not an expense or payment.</Principle>
                 </ul>
               </div>
+              {!localMode && <DeleteRecords userId={userId} ledger={ledger} synced={cloudSync.state === "synced"} />}
             </section>
           ) : (
             <>
@@ -1292,21 +1434,83 @@ export default function LedgerApp({
                   </div>
                 </section>
               )}
-              {entryKind && (
-                <EntryDialog
-                  kind={entryKind}
-                  selectedDate={selectedDate}
-                  ledger={ledger}
-                  paymentTarget={paymentTarget}
-                  error={entryError}
-                  canWrite={canWrite}
-                  onClose={() => { setEntryKind(null); setEntryError(""); }}
-                  onSubmit={saveEntry}
-                  onPaymentSubmit={savePayment}
-                  setError={setEntryError}
-                />
-              )}
             </>
+          )}
+
+          {entryKind && (
+            <EntryDialog
+              kind={entryKind}
+              selectedDate={notePrefillDate ?? selectedDate}
+              ledger={ledger}
+              paymentTarget={paymentTarget}
+              error={entryError}
+              canWrite={canWrite}
+              onClose={() => { setEntryKind(null); setEntryError(""); setNotePrefillDate(null); }}
+              onSubmit={saveEntry}
+              onPaymentSubmit={savePayment}
+              setError={setEntryError}
+            />
+          )}
+
+          {!onboardingDismissed && !ledger.businessName.trim() && canWrite && (
+            <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="onboarding-title">
+              <section className="entry-modal">
+                <div className="modal-heading">
+                  <div>
+                    <span className="eyebrow">WELCOME TO FUNDFLOX</span>
+                    <h2 id="onboarding-title">Set up your business</h2>
+                  </div>
+                  <button
+                    type="button"
+                    className="close-button"
+                    aria-label="Skip for now"
+                    onClick={() => setOnboardingDismissed(true)}
+                  >
+                    ×
+                  </button>
+                </div>
+                <form onSubmit={saveOnboarding}>
+                  <label>
+                    Name of your business
+                    <input name="businessName" placeholder="e.g. James Digital Centre" required />
+                  </label>
+                  <label>
+                    Daily expected income (₦)
+                    <span className="field-note">
+                      Consider using 50%–60% of what is a normal daily income for your business, so that bad days will be rare.
+                    </span>
+                    <MoneyInput name="dailyGoal" defaultValue={5_000_000} />
+                  </label>
+                  <fieldset>
+                    <legend>Working days of the week</legend>
+                    <div className="weekday-options">
+                      {WEEKDAYS.map(({ value, label }) => (
+                        <label key={value} className="weekday-option">
+                          <input
+                            type="checkbox"
+                            name={`weekday-${value}`}
+                            defaultChecked={value !== 0}
+                          />
+                          <span>{label}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
+                  <div className="modal-actions">
+                    <button
+                      type="button"
+                      className="button button-light"
+                      onClick={() => setOnboardingDismissed(true)}
+                    >
+                      Later
+                    </button>
+                    <button type="submit" className="button button-primary">
+                      Enter dashboard →
+                    </button>
+                  </div>
+                </form>
+              </section>
+            </div>
           )}
 
           <section className="records-tools">
@@ -1320,6 +1524,7 @@ export default function LedgerApp({
           <footer className="app-footer"><span>FundFlox Shop Pilot</span><span>Account sync · Keep regular backups</span></footer>
         </div>
       </section>
+      <VoiceRecordButton userId={userId} />
       <WorkSphereWidget
         ledger={ledger}
         period={period}
@@ -1370,6 +1575,7 @@ function WorkSphereWidget({
   }, [messages, open]);
 
   const awaitingPrivacyNotice = aiEnabled && aiAvailable && !privacyNoticeSeen;
+  const followTyping = useCallback(() => endOfMessages.current?.scrollIntoView({ block: "nearest" }), []);
   const ask = async (text: string) => {
     const trimmed = text.trim();
     if (!trimmed || thinking || awaitingPrivacyNotice) return;
@@ -1433,10 +1639,12 @@ function WorkSphereWidget({
             {messages.map((message) => (
               <div key={message.id} className={`worksphere-message-group ${message.role}`}>
                 {message.source === "basic" && <span className="worksphere-basic-label">Basic answers</span>}
-                <p className={`worksphere-message ${message.role}`}>{message.text}</p>
+                <p className={`worksphere-message ${message.role}`}>
+                  {message.role === "user" ? message.text : <TypedText id={message.id} text={message.text} onType={followTyping} />}
+                </p>
               </div>
             ))}
-            {thinking && <p className="worksphere-thinking" role="status">Thinking…</p>}
+            {thinking && <p className="worksphere-thinking" role="status"><span className="typing-dots" aria-hidden="true"><i /><i /><i /></span> WorkSphere is typing</p>}
             <div ref={endOfMessages} />
           </div>
           <div className="worksphere-prompts" aria-label="Suggested questions">

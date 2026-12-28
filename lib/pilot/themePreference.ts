@@ -4,7 +4,7 @@ export const DISPLAY_PREFERENCES_EVENT = "fundflox:display-preferences";
 export const ACCENT_THEMES = ["fundflox", "ocean", "violet"] as const;
 
 export type Theme = "light" | "dark";
-export type TextSize = "normal" | "large" | "extra-large";
+export type TextSize = "small" | "normal" | "large" | "extra-large";
 export type AccentTheme = (typeof ACCENT_THEMES)[number];
 
 export interface DisplayPreferences {
@@ -18,7 +18,7 @@ export function isTheme(value: unknown): value is Theme {
 }
 
 export function isTextSize(value: unknown): value is TextSize {
-  return value === "normal" || value === "large" || value === "extra-large";
+  return value === "small" || value === "normal" || value === "large" || value === "extra-large";
 }
 
 export function isAccentTheme(value: unknown): value is AccentTheme {

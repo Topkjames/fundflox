@@ -26,7 +26,9 @@ export interface WorkSphereAiInput {
         percent: number | null;
       }[];
     };
+    comparisonDay: { label: string; sales: string };
     selectedDay: {
+      goalRemaining: string;
       sales: string;
       received: string;
       expenses: string;
@@ -68,6 +70,11 @@ export function buildWorkSphereAiInput(
 ): WorkSphereAiInput {
   const selectedSummary = calculateLedgerSummary(ledger, period, selectedDate);
   const daySummary = calculateLedgerSummary(ledger, "day", selectedDate);
+  // Compare with yesterday, or with last Monday when the selected day is a Monday.
+  const compareDate = new Date(`${selectedDate}T00:00:00.000Z`);
+  const isMonday = compareDate.getUTCDay() === 1;
+  compareDate.setUTCDate(compareDate.getUTCDate() - (isMonday ? 7 : 1));
+  const compareSummary = calculateLedgerSummary(ledger, "day", compareDate.toISOString().slice(0, 10));
 
   return {
     question,
@@ -93,7 +100,12 @@ export function buildWorkSphereAiInput(
           percent: share.percent,
         })),
       },
+      comparisonDay: {
+        label: isMonday ? "last Monday" : "yesterday",
+        sales: formatNaira(compareSummary.salesKobo),
+      },
       selectedDay: {
+        goalRemaining: formatNaira(Math.max(0, daySummary.goalKobo - daySummary.salesKobo)),
         sales: formatNaira(daySummary.salesKobo),
         received: formatNaira(daySummary.receivedKobo),
         expenses: formatNaira(daySummary.expensesKobo),
