@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { VOICE_NOTES_EVENT } from "./VoiceRecordButton";
 
 export interface VoiceNoteClip {
   id: string;
@@ -53,6 +54,13 @@ export default function VoiceNotesPanel({
     }
     return [];
   });
+
+  // Show notes saved by the floating record button.
+  useEffect(() => {
+    const reload = () => setFolders(JSON.parse(window.localStorage.getItem(storageKey) ?? "[]"));
+    window.addEventListener(VOICE_NOTES_EVENT, reload);
+    return () => window.removeEventListener(VOICE_NOTES_EVENT, reload);
+  }, [storageKey]);
 
   const [recordingForFolderId, setRecordingForFolderId] = useState<string | null>(null);
   const [isRecording, setIsRecording] = useState(false);
@@ -254,7 +262,7 @@ export default function VoiceNotesPanel({
                     </button>
                     <button
                       type="button"
-                      className="text-button"
+                      className="text-button button-delete"
                       onClick={() => setDeleteTargetId(folder.id)}
                     >
                       Delete

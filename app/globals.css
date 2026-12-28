@@ -542,3 +542,70 @@ h1, h2, p { margin-top: 0; }
   .display-preferences { inset-inline-start: 12px; inset-block-end: 12px; }
   .display-preferences-panel { width: min(340px, calc(100vw - 24px)); }
 }
+
+/* Delete actions are always red, in every theme and accent. */
+html:root .button.button-danger { background: #c62f1d; border-color: #c62f1d; color: #fff; }
+html:root .button.button-danger:hover:not(:disabled) { background: #a52414; }
+html:root .button.button-danger:disabled { opacity: .5; cursor: not-allowed; }
+html:root .text-button.button-delete { color: #d2361f; font-weight: 700; }
+
+/* Visual refresh: navy shell, big figures, cash received as the standout. */
+html:root { --navy: #0c2340; --canvas-tint: #eef3f8; }
+html:root:not([data-theme="dark"]) body { background: var(--canvas-tint); }
+html:root .app-shell h1, html:root .app-shell h2, html:root .metric-card strong, html:root .goal-amount strong {
+  font-family: "Bricolage Grotesque", var(--font-ui); font-weight: 800; letter-spacing: -0.01em;
+}
+html:root .app-shell h1 { font-size: clamp(1.7rem, 3vw, 2.4rem); }
+html:root .welcome-row .eyebrow { display: none; }
+
+html:root .app-shell .sidebar { background: var(--navy); border-color: var(--navy); }
+html:root .sidebar .brand { background: transparent; }
+html:root .sidebar .brand-subtitle { color: #8ea4c2; }
+html:root .sidebar .sidebar-label { color: #8ea4c2; }
+html:root .sidebar .nav-button { color: #c5d3e8; }
+html:root .sidebar .nav-button:hover { background: #17345a; color: #fff; }
+html:root .sidebar .nav-button.active { background: var(--green); color: #fff; box-shadow: 0 6px 16px rgb(0 0 0 / 30%); }
+html:root .sidebar .sidebar-bottom { border-color: #284468; color: #fff; }
+html:root .sidebar .sidebar-bottom small { color: #a9bbd6; }
+
+html:root .panel, html:root .metric-card { border-radius: 18px; box-shadow: 0 10px 28px -18px rgb(12 35 64 / 35%); }
+html:root .metric-card strong { font-size: clamp(1.5rem, 2.4vw, 2rem); }
+html:root .metrics-grid .metric-card:nth-child(2) { background: linear-gradient(135deg, var(--green-dark), #0b4f4a); border-color: transparent; }
+html:root .metrics-grid .metric-card:nth-child(2) * { color: #fff; }
+html:root .metrics-grid .metric-card:nth-child(2) .metric-icon { background: rgb(255 255 255 / 18%); }
+html:root .progress-track { height: 14px; border-radius: 99px; }
+html:root .button { border-radius: 12px; font-weight: 700; }
+html:root .app-shell :focus-visible { outline: 3px solid var(--orange); outline-offset: 2px; }
+
+/* Dark mode uses the same navy family as the side panel. */
+html:root[data-theme="dark"] {
+  --ink: #eaf1fb; --muted: #9fb1cc; --line: #23416a;
+  --canvas: #081a32; --white: #10284a; --green-soft: #12443f;
+}
+html:root[data-theme="dark"] .app-shell .topbar,
+html:root[data-theme="dark"] .app-shell .mobile-nav { background: #0c2340; border-color: var(--line); }
+html:root[data-theme="dark"] .app-shell .button-outline:hover,
+html:root[data-theme="dark"] .app-shell .button-light:hover,
+html:root[data-theme="dark"] .app-shell .quick-action:hover { background: #17365f; }
+html:root[data-theme="dark"] .app-shell .period-tabs,
+html:root[data-theme="dark"] .app-shell .icon-tile,
+html:root[data-theme="dark"] .app-shell .progress-track { background: #1b3960; }
+html:root[data-theme="dark"] .app-shell .progress-fill { background: #2fbf8a; }
+html:root[data-theme="dark"] .app-shell .records-tools { background: #10284a; }
+html:root[data-theme="dark"] .app-shell .text-button:not(.button-delete) { color: #5fd3a5; }
+html:root[data-theme="dark"] .mobile-brand .brand-logo { background: transparent; padding: 0; }
+
+/* Floating voice recorder, sitting above the WorkSphere button. */
+.voice-fab { position: fixed; z-index: 7; right: 24px; bottom: calc(96px + env(safe-area-inset-bottom, 0px)); display: grid; justify-items: end; gap: 8px; }
+.voice-fab-button { display: grid; place-items: center; width: 56px; height: 56px; border: 0; border-radius: 50%; background: #25a866; color: #fff; box-shadow: 0 8px 20px rgb(0 0 0 / 30%); cursor: pointer; }
+.voice-fab-bar, .voice-fab-note { margin: 0; border: 1px solid var(--line); border-radius: 16px; background: var(--white); color: var(--ink); padding: 8px 12px; box-shadow: 0 8px 20px rgb(0 0 0 / 25%); }
+.voice-fab-bar { display: flex; align-items: center; gap: 12px; }
+.voice-fab-bar span { color: #d2361f; font-weight: 700; }
+
+.typing-caret { display: inline-block; width: 2px; height: 1em; margin-left: 2px; background: var(--green); vertical-align: -0.15em; }
+.typing-dots i { display: inline-block; width: 6px; height: 6px; margin-right: 3px; border-radius: 50%; background: var(--green); animation: typing-dot 0.9s infinite ease-in-out; }
+.typing-dots i:nth-child(2) { animation-delay: 0.15s; }
+.typing-dots i:nth-child(3) { animation-delay: 0.3s; }
+@keyframes typing-dot { 0%, 60%, 100% { transform: translateY(0); opacity: 0.4; } 30% { transform: translateY(-4px); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .typing-dots i { animation: none; } }
+

@@ -2,11 +2,15 @@
 "use client";
 
 import Image from "next/image";
+import DeleteRecords from "./_components/DeleteRecords";
+import VoiceRecordButton, { VOICE_NOTES_EVENT } from "./_components/VoiceRecordButton";
+import TypedText from "./_components/TypedText";
 import CreditListPanel from "./_components/CreditListPanel";
 import SalesWorkspace from "./_components/SalesWorkspace";
 import TargetsWorkspace from "./_components/TargetsWorkspace";
 import VoiceNotesPanel, { readWaitingVoiceNotesCount } from "./_components/VoiceNotesPanel";
 import {
+  useCallback,
   ChangeEvent,
   FormEvent,
   useEffect,
@@ -436,6 +440,11 @@ export default function LedgerApp({
   const [themeWarning, setThemeWarning] = useState("");
   const [page, setPage] = useState<"overview" | "targets" | "sales" | "credits" | "voice" | "activity" | "plan">("overview");
   const [waitingVoiceNotesCount, setWaitingVoiceNotesCount] = useState(() => readWaitingVoiceNotesCount(userId));
+  useEffect(() => {
+    const recount = () => setWaitingVoiceNotesCount(readWaitingVoiceNotesCount(userId));
+    window.addEventListener(VOICE_NOTES_EVENT, recount);
+    return () => window.removeEventListener(VOICE_NOTES_EVENT, recount);
+  }, [userId]);
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
   const [notePrefillDate, setNotePrefillDate] = useState<string | null>(null);
   const [period, setPeriod] = useState<LedgerPeriod>("day");
@@ -1068,7 +1077,7 @@ export default function LedgerApp({
         <a className="brand" href="#" onClick={(event) => { event.preventDefault(); setPage("overview"); }}>
           <Image
             className="brand-logo h-8 w-auto object-contain max-w-full"
-            src={theme === "dark" ? "/fundflox-logo-dark.png" : "/fundflox-logo-light.png"}
+            src="/fundflox-logo-dark.png"
             alt="Fundflox"
             width={3774}
             height={1043}
@@ -1099,7 +1108,7 @@ export default function LedgerApp({
       <section className="main-area">
         <header className="topbar">
           <div className="mobile-brand">
-            <Image className="brand-logo" src="/fundflox-logo.png" alt="Fundflox" width={3774} height={1043} />
+            <Image className="brand-logo" src={theme === "dark" ? "/fundflox-logo-dark.png" : "/fundflox-logo-light.png"} alt="Fundflox" width={3774} height={1043} />
           </div>
           <div className="shop-heading"><span className="eyebrow">YOUR BUSINESS</span><strong>{ledger.businessName || "My shop"}</strong></div>
           <div className="top-actions">
@@ -1171,39 +1180,41 @@ export default function LedgerApp({
             </div>
           </div>
 
+          {/* Always visible: this explains why editing may be blocked. */}
+          <div className={`notice ${cloudSync.state === "conflict" || cloudSync.state === "error" ? "notice-warning" : ""}`} role="status">
+            <span>{syncStatusText()}</span>
+            {cloudSync.state === "import-required" && (
+              <button className="button button-primary" disabled={!ledger} onClick={() => void uploadDeviceRecords()}>
+                Upload this device’s records to your account
+              </button>
+            )}
+            {(cloudSync.state === "offline" || cloudSync.state === "error") && (
+              <button className="button button-light" onClick={() => void storage.syncPending()}>Retry sync</button>
+            )}
+            {cloudSync.state === "conflict" && (
+              <>
+                <button className="button button-light" onClick={exportBackup}>Download device copy</button>
+                <button className="button button-light" onClick={() => window.location.reload()}>Reload</button>
+              </>
+            )}
+            {cloudSync.state === "synced" && storage.hasConflictCopy() && (
+              <button className="button button-light" onClick={() => {
+                const rawCopy = storage.getConflictCopy();
+                if (!rawCopy) return;
+                downloadFile(
+                  new Blob([rawCopy], { type: "application/json" }),
+                  `fundflox-unsynced-device-copy-${todayKey()}.json`,
+                );
+              }}>Download retained device copy</button>
+            )}
+          </div>
+
           {storageNotice && (
             <div className="notice notice-warning" role="status">
               <span>{storageNotice}</span>
               {storageStatus.state === "unsaved" && (
                 <button className="button button-light" onClick={retryLatest}>Retry save</button>
               )}
-              <div className={`notice ${cloudSync.state === "conflict" || cloudSync.state === "error" ? "notice-warning" : ""}`} role="status">
-                <span>{syncStatusText()}</span>
-                {cloudSync.state === "import-required" && (
-                  <button className="button button-primary" disabled={!ledger} onClick={() => void uploadDeviceRecords()}>
-                    Upload this device’s records to your account
-                  </button>
-                )}
-                {(cloudSync.state === "offline" || cloudSync.state === "error") && (
-                  <button className="button button-light" onClick={() => void storage.syncPending()}>Retry sync</button>
-                )}
-                {cloudSync.state === "conflict" && (
-                  <>
-                    <button className="button button-light" onClick={exportBackup}>Download device copy</button>
-                    <button className="button button-light" onClick={() => window.location.reload()}>Reload</button>
-                  </>
-                )}
-                {cloudSync.state === "synced" && storage.hasConflictCopy() && (
-                  <button className="button button-light" onClick={() => {
-                    const rawCopy = storage.getConflictCopy();
-                    if (!rawCopy) return;
-                    downloadFile(
-                      new Blob([rawCopy], { type: "application/json" }),
-                      `fundflox-unsynced-device-copy-${todayKey()}.json`,
-                    );
-                  }}>Download retained device copy</button>
-                )}
-              </div>
               {snapshot.recoveryCandidate && canReplace && (
                 <button className="button button-light" onClick={retryReplacement}>Retry restore</button>
               )}
@@ -1285,7 +1296,7 @@ export default function LedgerApp({
                 <form key={`${ledger.businessName}-${ledger.dailySalesGoalKobo}-${ledger.operatingWeekdays.join(",")}`} className="settings-form" onSubmit={updateSettings}>
                   <fieldset disabled={!canWrite}>
                     <label>Business or shop name<input name="businessName" placeholder="e.g. James Digital Centre" defaultValue={ledger.businessName} /></label>
-                    <label>Daily sales goal <span className="field-note">Consider using 50%–60% of what is a normal daily income for your business, so that bad days will be well.</span><MoneyInput name="dailyGoal" defaultValue={ledger.dailySalesGoalKobo} /></label>
+                    <label>Daily sales goal <span className="field-note">Consider using 50%–60% of what is a normal daily income for your business, so that bad days will be rare.</span><MoneyInput name="dailyGoal" defaultValue={ledger.dailySalesGoalKobo} /></label>
                     <fieldset>
                       <legend>Usual operating days</legend>
                       <p className="field-note">Sunday is off by default. Change your usual schedule here.</p>
@@ -1339,6 +1350,7 @@ export default function LedgerApp({
                   <Principle color="purple" title="Set-asides are planning">An amount allocated for rent or fuel is not an expense or payment.</Principle>
                 </ul>
               </div>
+              {!localMode && <DeleteRecords userId={userId} ledger={ledger} synced={cloudSync.state === "synced"} />}
             </section>
           ) : (
             <>
@@ -1465,7 +1477,7 @@ export default function LedgerApp({
                   <label>
                     Daily expected income (₦)
                     <span className="field-note">
-                      Consider using 50%–60% of what is a normal daily income for your business, so that bad days will be well.
+                      Consider using 50%–60% of what is a normal daily income for your business, so that bad days will be rare.
                     </span>
                     <MoneyInput name="dailyGoal" defaultValue={5_000_000} />
                   </label>
@@ -1512,6 +1524,7 @@ export default function LedgerApp({
           <footer className="app-footer"><span>FundFlox Shop Pilot</span><span>Account sync · Keep regular backups</span></footer>
         </div>
       </section>
+      <VoiceRecordButton userId={userId} />
       <WorkSphereWidget
         ledger={ledger}
         period={period}
@@ -1562,6 +1575,7 @@ function WorkSphereWidget({
   }, [messages, open]);
 
   const awaitingPrivacyNotice = aiEnabled && aiAvailable && !privacyNoticeSeen;
+  const followTyping = useCallback(() => endOfMessages.current?.scrollIntoView({ block: "nearest" }), []);
   const ask = async (text: string) => {
     const trimmed = text.trim();
     if (!trimmed || thinking || awaitingPrivacyNotice) return;
@@ -1625,10 +1639,12 @@ function WorkSphereWidget({
             {messages.map((message) => (
               <div key={message.id} className={`worksphere-message-group ${message.role}`}>
                 {message.source === "basic" && <span className="worksphere-basic-label">Basic answers</span>}
-                <p className={`worksphere-message ${message.role}`}>{message.text}</p>
+                <p className={`worksphere-message ${message.role}`}>
+                  {message.role === "user" ? message.text : <TypedText id={message.id} text={message.text} onType={followTyping} />}
+                </p>
               </div>
             ))}
-            {thinking && <p className="worksphere-thinking" role="status">Thinking…</p>}
+            {thinking && <p className="worksphere-thinking" role="status"><span className="typing-dots" aria-hidden="true"><i /><i /><i /></span> WorkSphere is typing</p>}
             <div ref={endOfMessages} />
           </div>
           <div className="worksphere-prompts" aria-label="Suggested questions">

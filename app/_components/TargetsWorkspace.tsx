@@ -270,7 +270,7 @@ export default function TargetsWorkspace({
               {dailyExpectedKobo > 0 ? formatNaira(dailyExpectedKobo) : "Not set"}
             </h2>
             <p className="field-note">
-              Consider using 50%–60% of what is a normal daily income for your business, so that bad days will be well.
+              Consider using 50%–60% of what is a normal daily income for your business, so that bad days will be rare.
             </p>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
@@ -530,7 +530,7 @@ export default function TargetsWorkspace({
                     <strong className="expense">{formatNaira(q.amountKobo)}</strong>
                     <button
                       type="button"
-                      className="text-button"
+                      className="text-button button-delete"
                       onClick={() => setManualQueue((prev) => prev.filter((item) => item.id !== q.id))}
                     >
                       Clear
@@ -574,7 +574,7 @@ export default function TargetsWorkspace({
                 </div>
                 <button
                   type="button"
-                  className="text-button"
+                  className="text-button button-delete"
                   onClick={() => handleDeleteTarget(t.id)}
                 >
                   Delete
