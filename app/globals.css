@@ -19,6 +19,7 @@
   --font-ui: Arial, Helvetica, sans-serif;
 }
 
+:root[data-text-size="small"] { font-size: 0.9375rem; }
 :root[data-text-size="large"] { font-size: max(1.1875rem, 118.75%); }
 :root[data-text-size="extra-large"] { font-size: max(1.3125rem, 131.25%); }
 
